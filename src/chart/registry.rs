@@ -107,6 +107,7 @@ mod tests {
     fn example(edition: u32, update: u32, key: u8) -> Catalog {
         let mut c = Catalog::empty(8192, Arc::default(), Arc::default());
         c.metadata.push(CellMeta {
+            classes: vec![],
             id: "US5NY1AI".to_owned(),
             edition,
             update,

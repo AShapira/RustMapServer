@@ -12,7 +12,7 @@ The chart installs one Deployment, a configuration ConfigMap, a ClusterIP Servic
 
 ## Install or upgrade
 
-Use the target cluster's Rancher kubeconfig. From this directory the following commands validate and apply the release to an existing namespace. You can replace `.` with the packaged `rustmapserver-0.1.1.tgz` path.
+Use the target cluster's Rancher kubeconfig. From this directory the following commands validate and apply the release to an existing namespace. You can replace `.` with the packaged `rustmapserver-0.2.0.tgz` path.
 
 ```sh
 helm lint . -f values-rancher.yaml

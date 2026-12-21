@@ -206,6 +206,14 @@ pub(super) fn read_version(
         .filter(|s| *s > 0)
         .ok_or_else(|| format!("Missing compilation scale in {id}"))?;
     let (coverage, exclusions) = read_masks(&ds)?;
+    // GDAL lists the classes present in the updated exchange. Skip DSID,
+    // topology primitives, meta objects and non-spatial collections.
+    let mut classes: Vec<_> = ds
+        .layers()
+        .filter_map(|l| super::ObjectClass::parse(l.name().as_bytes()))
+        .collect();
+    classes.sort_unstable();
+    classes.dedup();
     let bbox =
         coverage_bounds(&coverage).ok_or_else(|| format!("No positive coverage for {id}"))?;
     let features = if features {
@@ -231,6 +239,7 @@ pub(super) fn read_version(
             bbox,
             coverage,
             exclusions,
+            classes,
         },
         features,
     }))

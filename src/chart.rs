@@ -15,6 +15,24 @@ use std::sync::{Arc, Mutex};
 
 pub type Polygon = Vec<Vec<[f64; 2]>>;
 
+/// Inline the fixed-width S-57 acronyms. A large catalogue has hundreds of
+/// thousands of class entries, shared by the named and combined layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ObjectClass([u8; 6]);
+
+impl ObjectClass {
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let code: [u8; 6] = bytes.try_into().ok()?;
+        code.iter()
+            .all(u8::is_ascii_alphanumeric)
+            .then_some(Self(code))
+    }
+
+    pub fn name(&self) -> &str {
+        std::str::from_utf8(&self.0).expect("ASCII class acronym")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CellMeta {
     pub id: String,
@@ -26,6 +44,8 @@ pub struct CellMeta {
     pub bbox: [f64; 4],
     pub coverage: Vec<Polygon>,
     pub exclusions: Vec<Polygon>,
+    /// Sorted S-57 object layer acronyms, discovered without decoding the records.
+    pub classes: Vec<ObjectClass>,
 }
 
 #[derive(Clone, Debug)]
@@ -40,6 +60,28 @@ pub struct Feature {
     pub class: String,
     pub attributes: BTreeMap<String, String>,
     pub geometry: Geometry,
+}
+
+impl Feature {
+    /// Omit the primitive linkages used only for reconstructing chart edges.
+    pub fn public_fields(&self) -> BTreeMap<String, String> {
+        self.attributes
+            .iter()
+            .filter(|(k, _)| {
+                !matches!(
+                    k.as_str(),
+                    "NAME_RCNM"
+                        | "NAME_RCID"
+                        | "ORNT"
+                        | "USAG"
+                        | "MASK"
+                        | "FFPT_RIND"
+                        | "LNAM_REFS"
+                )
+            })
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -68,6 +110,7 @@ impl Cell {
             .sum::<usize>();
         size_of::<Self>()
             + self.meta.id.capacity()
+            + self.meta.classes.capacity() * size_of::<ObjectClass>()
             + masks
             + self.features.capacity() * size_of::<Feature>()
             + self
@@ -307,6 +350,19 @@ impl Catalog {
         &self.metadata
     }
 
+    /// Each cell occurs once, even if the request or coverage crosses 180°.
+    /// Catalogues are populated from a BTreeMap in ascending cell ID order.
+    pub(crate) fn intersecting(&self, bbox: [f64; 4]) -> BTreeSet<usize> {
+        envelopes(bbox)
+            .into_iter()
+            .flat_map(|rect| {
+                self.index
+                    .locate_in_envelope_intersecting(&rect)
+                    .map(|hit| hit.cell)
+            })
+            .collect()
+    }
+
     /// Coarse-to-fine for raster compositing. Overlay cells are always last.
     fn select_indices(&self, bbox: [f64; 4], scale: f64) -> Result<Vec<usize>, String> {
         if !bbox.iter().all(|v| v.is_finite())
@@ -316,16 +372,14 @@ impl Catalog {
         {
             return Err("Invalid chart selection extent or scale".into());
         }
-        let mut indices = BTreeSet::new();
-        for rect in envelopes(bbox) {
-            for hit in self.index.locate_in_envelope_intersecting(&rect) {
-                let meta = &self.metadata[hit.cell];
-                if meta.usage == 1 || scale <= f64::from(meta.scale) * 4.0 {
-                    indices.insert(hit.cell);
-                }
-            }
-        }
-        let mut indices: Vec<_> = indices.into_iter().collect();
+        let mut indices: Vec<_> = self
+            .intersecting(bbox)
+            .into_iter()
+            .filter(|&i| {
+                let meta = &self.metadata[i];
+                meta.usage == 1 || scale <= f64::from(meta.scale) * 4.0
+            })
+            .collect();
         indices.sort_by(|a, b| {
             let (a, b) = (&self.metadata[*a], &self.metadata[*b]);
             (a.usage == 99)
@@ -363,7 +417,7 @@ impl Catalog {
         Ok(())
     }
 
-    fn acquire(&self, i: usize, allow_disk: bool) -> Result<Arc<Cell>, String> {
+    pub(crate) fn acquire(&self, i: usize, allow_disk: bool) -> Result<Arc<Cell>, String> {
         let _loading = self.shared.loading[self.keys[i][0] as usize % 32]
             .lock()
             .map_err(|_| "Cell load interrupted")?;

@@ -5,6 +5,7 @@ use crate::chart::{
     Catalog,
 };
 use crate::config::Config;
+mod features;
 mod web;
 use crate::ogc::{self, Error, Layer, Operation, Query, Version};
 use crate::protected::IhoTestExchange;
@@ -90,23 +91,25 @@ struct Holdings {
     sample: bool,
     test: Option<IhoTestExchange>,
 }
+fn extent([w, s, e, n]: [f64; 4]) -> [f64; 4] {
+    if w > e {
+        [-180., s, 180., n]
+    } else {
+        [w, s, e, n]
+    }
+}
+
+fn union(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
 fn envelope(bounds: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
-    bounds
-        .map(|[w, s, e, n]| {
-            if w > e {
-                [-180.0, s, 180.0, n]
-            } else {
-                [w, s, e, n]
-            }
-        })
-        .reduce(|a, b| {
-            [
-                a[0].min(b[0]),
-                a[1].min(b[1]),
-                a[2].max(b[2]),
-                a[3].max(b[3]),
-            ]
-        })
+    bounds.map(extent).reduce(union)
 }
 impl Holdings {
     fn load(options: &Options, storage: Arc<cache::Cache>) -> Result<Self, String> {

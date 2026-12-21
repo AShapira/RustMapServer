@@ -74,7 +74,7 @@ for(let i=0;i<27;i++){
 async function load(){
  const res=await fetch('layers');
  if(!res.ok)throw Error();
- const {layers,wmts,warnings}=await res.json();
+ const {layers,wmts,features,warnings}=await res.json();
  $('status').textContent='●  Service ready';
  for(const text of warnings)node($('notice'),'div',text);
  const services=[['WMS','1.3.0'],['WMS','1.1.1']];
@@ -83,6 +83,7 @@ async function load(){
   const a=node($('services'),'a',s+' '+v+' GetCapabilities \u2197');
   a.href=s.toLowerCase()+'?'+new URLSearchParams({SERVICE:s,REQUEST:'GetCapabilities',VERSION:v});
  }
+ if(features)node($('services'),'a','OGC API Features ↗').href='features/';
  layers.sort((a,b)=>Number(b.id==='enc')-Number(a.id==='enc'));
  function show(){
   const q=$('filter').value.trim().toLowerCase();

@@ -2,6 +2,7 @@ server:
   listen: "0.0.0.0:8080"
   public_url: "https://charts.intra.example:8443"
   wmts: true
+  features: false
 cache:
   enabled: true
   directory: /cache/s57

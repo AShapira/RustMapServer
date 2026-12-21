@@ -2,6 +2,7 @@ server:
   listen: "0.0.0.0:8080"
   public_url: "http://127.0.0.1:8080"
   wmts: true
+  features: false
 sources:
   local:
     title: Local charts

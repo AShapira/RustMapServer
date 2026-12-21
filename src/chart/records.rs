@@ -83,6 +83,7 @@ pub(super) fn pack_meta(meta: Option<&CellMeta>) -> Vec<u8> {
     }
     w.list(&m.coverage, Writer::polygon);
     w.list(&m.exclusions, Writer::polygon);
+    w.list(&m.classes, |w, class| w.0.extend(class.0));
     w.0
 }
 pub(super) fn metadata(id: &str, bytes: &[u8]) -> Option<Option<CellMeta>> {
@@ -93,6 +94,10 @@ pub(super) fn metadata(id: &str, bytes: &[u8]) -> Option<Option<CellMeta>> {
     let (edition, update, scale, usage) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
     let coverage = r.list(72, Reader::polygon)?;
     let exclusions = r.list(72, Reader::polygon)?;
+    let classes = r.list(6, |r| super::ObjectClass::parse(r.take(6)?))?;
+    if !classes.is_sorted() {
+        return None;
+    }
     let bbox = coverage_bounds(&coverage)?;
     if !r.0.is_empty() || edition == 0 || update > 999 || scale == 0 {
         return None;
@@ -105,6 +110,7 @@ pub(super) fn metadata(id: &str, bytes: &[u8]) -> Option<Option<CellMeta>> {
         usage,
         coverage,
         exclusions,
+        classes,
         bbox,
     }))
 }

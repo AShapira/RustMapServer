@@ -504,6 +504,7 @@ mod tests {
         let boundary = rectangle(bbox[0], bbox[1], bbox[2], bbox[3]);
         Cell {
             meta: CellMeta {
+                classes: vec![],
                 id: id.into(),
                 edition: 1,
                 update: 0,

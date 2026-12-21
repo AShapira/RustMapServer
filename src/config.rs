@@ -59,6 +59,9 @@ pub struct Server {
     pub public_url: String,
     #[serde(default)]
     pub wmts: bool,
+    /// Enable read-only OGC API Features for all ordinary S-57 sources.
+    #[serde(default)]
+    pub features: bool,
     #[serde(default = "workers")]
     pub workers: u32,
 }

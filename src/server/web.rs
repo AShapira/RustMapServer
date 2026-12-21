@@ -123,6 +123,13 @@ pub(super) fn routes(
 ) -> Result<Router<Arc<Runtime>>, String> {
     let snapshot = rt.current();
     let h = &snapshot.holdings;
+    let features = opts.file.as_ref().unwrap().server.features && !h.registry.layers.is_empty();
+    if features {
+        router = features::routes(router, rt, h).route(
+            "/search.js",
+            asset(include_str!("../../viewer/search.js"), "text/javascript"),
+        );
+    }
     let mut list = Vec::new();
     let mut cells = std::collections::BTreeMap::new();
     for layer in h.layers(&h.public_grant(), false) {
@@ -157,7 +164,8 @@ pub(super) fn routes(
                 "Directory"
             }
         };
-        let summary = json!({"id":layer.name,"title":layer.title,"bounds":layer.bounds,"count":entries.len(),"kind":kind});
+        let summary = json!({"id":layer.name,"title":layer.title,"bounds":layer.bounds,"count":entries.len(),"kind":kind,
+            "features":features && layer.name != ogc::TEST});
         list.push(summary.clone());
         let warnings = if layer.name == ogc::OPEN {
             h.registry.warnings.as_slice()
@@ -172,9 +180,23 @@ pub(super) fn routes(
             ),
         );
     }
-    let directory = json!({"layers":list,"wmts":opts.wmts,"warnings":h.registry.warnings});
-    let dictionary =
-        std::fs::read("/opt/rustmapserver/dictionary.json").unwrap_or_else(|_| b"{}".to_vec());
+    let directory =
+        json!({"layers":list,"wmts":opts.wmts,"features":features,"warnings":h.registry.warnings});
+    let dictionary = std::fs::read("/opt/rustmapserver/dictionary.json").unwrap_or_else(|_| {
+        // Native builds also have the pinned portrayal CSV. Its second field
+        // is quoted (and may contain commas), followed by the class acronym.
+        let classes: std::collections::BTreeMap<_, _> =
+            include_str!("../../portrayal/upstream/s57objectclasses.csv")
+                .lines()
+                .filter_map(|line| {
+                    let (code, rest) = line.split_once(",\"")?;
+                    code.parse::<u32>().ok()?;
+                    let (name, rest) = rest.split_once("\",")?;
+                    Some((rest.split_once(',')?.0, name))
+                })
+                .collect();
+        serde_json::to_vec(&json!({"classes":classes})).unwrap()
+    });
     let cache = rt.storage.clone();
     let limit = opts.storage.disk_cache_mib;
     let cells = Arc::new(cells);
@@ -227,6 +249,7 @@ mod tests {
     #[test]
     fn centers_avoid_gaps_and_outlying_exclusions() {
         let mut m = CellMeta {
+            classes: vec![],
             id: "TEST1234".into(),
             edition: 1,
             update: 0,

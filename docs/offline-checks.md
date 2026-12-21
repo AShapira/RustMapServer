@@ -1,5 +1,13 @@
 # Air-gapped deployment verification
 
+## 0.2.0 object search candidate, 21 December 2026
+
+The YAML deployment passed all 40 Rust tests with fixtures, the configured HTTP and Chromium tests, and the hardened legacy HTTP regression. Chromium found Woodsburgh Channel Buoy A34, selected it, retained its highlight after switching to WMTS, cleared results, capped a sounding search at 25 and blocked searches below zoom 10. WMS-only mode also passed. The IHO sample had no search control or feature collection. A local Podman build with networking disabled served the search script, the A34 feature, WMS and WMTS to a separate client on its isolated network.
+
+GDAL's OAPIF driver discovered 80 collections across one named source and `enc` on US5NY1BH. A bounding-box query with two features per page returned A34 and subsequent buoy records. The OGC API Features 1.0 executable test suite 1.9 reported 203 passes, zero failures and 94 skips. Skips covered optional totals and timestamps, boxes with no results and the unadvertised CRS extension. This was a local interoperability check. No certification was requested.
+
+With 7,114 active NOAA cells, one named catalogue plus `enc`, and disk caching off, the release binary exposed 272 collections. On RHEL 10 in WSL, startup took 21.00 s and resident memory at readiness was 97.7 MiB. The baseline at `614f0b9` took 20.75 s and used 94.1 MiB. These are individual runs with warm filesystem caches. The [A34 viewport query](../README.md#search-chart-objects) with a limit of 26 took 199 ms on an empty decoded-cell cache and a median 0.59 ms over ten repeats. A concurrent 768 × 640 WMS render and search took 87 ms and 0.91 ms respectively.
+
 ## 0.1.1 candidate, 21 December 2026
 
 The Linux amd64 Podman archive decreased from about 303 MiB to 59 MiB. The 0.1.1 archive passed the ten-layer file check. Syft 1.58.0 identified 13 Alpine packages and 165 Rust components. The inventory adds GDAL 3.13.4, PROJ 9.9.1 and GDAL's bundled libgeotiff 1.7.4. Grype 0.124.0 with its 20 December database reported zero findings for both the candidate archive and the completed SBOM. A separate test inventory with GDAL 3.12.4 triggered the High threshold. Reproduce with the [image audit commands](source.md#build-and-audit-the-image). Results apply to that build and database.

@@ -20,6 +20,7 @@
 !viewer/noaa.html
 !viewer/objects.css
 !viewer/objects.js
+!viewer/search.js
 !deploy/
 !deploy/image/
 !deploy/image/config.yaml

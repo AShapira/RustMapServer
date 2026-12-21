@@ -1,6 +1,6 @@
 # Running RustMapServer in an air-gapped network
 
-The release image reference is `ghcr.io/ashapira/rustmapserver:0.1.1`. For a local build, run `podman build -f Containerfile -t localhost/rustmapserver:0.1.1 .` online. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
+The release image reference is `ghcr.io/ashapira/rustmapserver:0.2.0`. For a local build, run `podman build -f Containerfile -t localhost/rustmapserver:0.2.0 .` online. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
 
 Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. File mode is independent of the legacy CLI options.
 
@@ -20,6 +20,7 @@ server:
   listen: "0.0.0.0:8080"
   public_url: "https://charts.intra.example:8443"
   wmts: true
+  features: false
 sources:
   noaa:
     title: NOAA exchange set
@@ -39,6 +40,10 @@ s63_sample:
 ```
 
 Remove any source you do not supply. Each key becomes a layer ID, with an optional display title. Use up to 96 ASCII letters, digits, dots, underscores or hyphens. The names `enc` and `enc_s63_test` are reserved. Each source takes exactly one path under `charts_root` (default `/charts`). Relative paths resolve from that root. Extract exchanges before mounting.
+
+To enable [object search](../README.md#search-chart-objects), set `server.features: true` in the mounted YAML or `config.server.features: true` in Helm values, then restart. The switch enables both the viewer control and read-only OGC API Features at `/features/`. It is off by default. Enable it only where clients may download every ordinary S-57 source as vector data. The IHO test layer stays excluded. No additional database, mount or network service is needed.
+
+After enabling search, open the OGC API Features link in the layer directory, verify that its links use the configured public URL and open a collection in a GIS client. In the viewer, zoom to level 10 or closer and search for a known class. Select a match and verify its highlight in both map modes when WMTS is enabled. To disable vector access, turn the setting off and restart.
 
 * **catalog** reads the binary cell files listed in CATALOG.031. Preserve its relative paths and filename case. Unlisted files are ignored.
 * **directory** scans subdirectories for base cells and updates. Keep one delivery of a given cell per source. Put competing versions in separate sources.

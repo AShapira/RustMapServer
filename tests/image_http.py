@@ -20,6 +20,14 @@ def probe(base, sample):
     directory = json.loads(fetch(base, "layers"))
     layers = {layer["id"] for layer in directory["layers"]}
     assert "enc" in layers and ("enc_s63_test" in layers) == sample, directory
+    if directory.get("features"):
+        ids = {c["id"] for c in json.loads(fetch(base, "features/collections"))["collections"]}
+        assert "enc.BOYLAT" in ids and not any(c.startswith("enc_s63_test.") for c in ids)
+        assert b"setupSearch" in fetch(base, "search.js")
+        search = dict(bbox="-73.710,40.600,-73.665,40.625", nameContains="a34")
+        result = json.loads(fetch(base, "features/collections/enc.BOYLAT/items", search))
+        assert any(f["properties"]["cell"] == "US5NY1BH" for f in result["features"])
+        print("Features", len(ids), "collections, A34 found")
     if sample:
         assert len(json.loads(fetch(base, "cells/enc_s63_test"))["cells"]) == 2
     assert json.loads(fetch(base, "cache"))

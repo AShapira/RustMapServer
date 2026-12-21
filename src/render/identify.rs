@@ -183,23 +183,7 @@ impl<'a> Pick<'a> {
                     self.hits.remove(index);
                 }
             }
-            let fields = f
-                .attributes
-                .iter()
-                .filter(|(k, _)| {
-                    !matches!(
-                        k.as_str(),
-                        "NAME_RCNM"
-                            | "NAME_RCID"
-                            | "ORNT"
-                            | "USAG"
-                            | "MASK"
-                            | "FFPT_RIND"
-                            | "LNAM_REFS"
-                    )
-                })
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
+            let fields = f.public_fields();
             let index = self.hits.partition_point(|h| h.rank < rank);
             self.hits.insert(
                 index,
@@ -275,6 +259,7 @@ mod tests {
         };
         let mut cell = Cell {
             meta: CellMeta {
+                classes: vec![],
                 id: "AA123456".into(),
                 edition: 1,
                 update: 2,

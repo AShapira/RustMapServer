@@ -48,6 +48,20 @@ html[data-hosted] h1{max-width:32vw;overflow:hidden;text-overflow:ellipsis}
 </header><div id="conflicts" role="alert" hidden></div>
 <main id="map" aria-label="NOAA S-57 electronic chart. Drag to pan, scroll to zoom, or use arrow keys." tabindex="0">
 <canvas id="chart"></canvas>
+<canvas id="matches" hidden aria-hidden="true"></canvas>
+<button id="searchToggle" hidden aria-expanded="false" aria-controls="searchPanel">
+ <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m12.5 12.5 6 6"/></svg>
+ Search objects
+</button>
+<article id="searchPanel" hidden aria-label="Search this map area">
+ <form id="searchForm">
+  <label>Object type<select id="objectType" required disabled></select></label>
+  <label>Name (optional)<input type="search" id="objectName" placeholder="Full or partial name"></label>
+  <div><button id="findObjects" disabled>Search</button><button type="button" id="clearSearch">Clear</button></div>
+ </form>
+ <p id="searchStatus" role="status"></p>
+ <ol id="matchesList" aria-label="Matching objects"></ol>
+</article>
 <aside><div><button id="plus" title="Zoom in" aria-label="Zoom in">+</button><button id="minus" title="Zoom out" aria-label="Zoom out">&minus;</button></div>
 <div><button id="reset" title="Reset to selected region" aria-label="Reset to selected region"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 0v6m0 12v6M0 12h6m12 0h6"/></svg></button></div>
 <div><button id="full" title="Full screen" aria-label="Full screen"><svg width="19" height="19" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" fill="none"><path d="M2 8V2h6m4 0h6v6m0 4v6h-6m-4 0H2v-6"/></svg></button></div></aside>
@@ -139,6 +153,7 @@ let method=(hosted&&!site.wmts)||params.get('mode')==='wms'||(iho&&params.get('m
 const edge=20037508.342789244,lat=v=>Math.atan(Math.sinh(Math.PI*(1-2*v)))*180/Math.PI,clamp=(a,l,h)=>Math.max(l,Math.min(a,h));
 const side=()=>256*2**z;
 function setPlace(){
+ search?.clear();
  const [name,lon,latitude,lev]=locations[region.value];
  z=Math.max(lev,Math.ceil(Math.log2(Math.max(map.clientWidth,map.clientHeight)/256)));x=(lon+180)/360;y=(1-Math.asinh(Math.tan(latitude*Math.PI/180))/Math.PI)/2;
  document.title=name+(hosted?' | '+site.layer.title:iho?' | IHO S-63 test':' | NOAA charts'); draw();
@@ -151,6 +166,7 @@ function preview(dx=0,dy=0){
  if(!previous)return;
  const k=side()/previous.s;
  canvas.style.transform='translate('+Math.round(map.clientWidth/2+(previous.x-x)*side()-previous.w*k/2+dx)+'px,'+Math.round(map.clientHeight/2+(previous.y-y)*side()-previous.h*k/2+dy)+'px) scale('+k+')';
+ if(search)$('matches').style.transform=canvas.style.transform;
 }
 function zoom(d,px=0,py=0){
  const s=side();z=clamp(z+d,Math.max(3,Math.ceil(Math.log2(Math.max(map.clientWidth,map.clientHeight)/256))),22);x+=px*(1/s-1/side());y+=py*(1/s-1/side());draw();
@@ -159,6 +175,7 @@ function draw(){
  const s=side(),w=map.clientWidth,h=map.clientHeight;
  if(!w||!h)return;
  const v=++version;hideDetails();
+ search?.cancel();
  x=clamp(x,Math.min(.5,w/2/s),Math.max(.5,1-w/2/s));y=clamp(y,Math.min(.5,h/2/s),Math.max(.5,1-h/2/s));
  clearTimeout(timer); preview();position();
  $('z').textContent='Z'+z+'  \u00b7  EPSG:3857';
@@ -242,6 +259,7 @@ async function paint(v,w,h,s){
   // Commit the mosaic and its notices together, only for the current view.
   if(iho)showWarnings(messages??new Set(),!!messages);
   previous={x,y,w,h,s,v,jobs,messages};$('msg').textContent='';
+  search?.paint();
   if(reselect){const [px,py]=reselect;reselect=null;inspect(px,py)}
   if(!iho)fetch('cache').then(r=>r.json()).then(d=>{if(Number.isFinite(d.mib)){$('disk').hidden=false;$('disk').textContent='Cache  '+Math.round(d.mib)+' MiB'}}).catch(()=>{});
  }catch(e){if(v===version)$('msg').textContent='Map unavailable. Reset the view to retry.'}
@@ -277,9 +295,10 @@ function hideDetails(){
  serial++;selection=null;$('pick').hidden=true;$('pin').hidden=true;
 }
 $('dismiss').onclick=hideDetails;
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){reselect=null;hideDetails()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){reselect=null;hideDetails();search?.close()}});
 async function inspect(px,py){
  if(!previous||previous.v!==version)return;
+ search?.close();
  // Reuse the exact URL and footprint of the bitmap under the pointer. This
  // also handles partially clipped edge tiles and downsampled WMS requests.
  const job=previous.jobs.find(([,x,y,w,h])=>px>=x&&px<x+w&&py>=y&&py<y+h);
@@ -313,6 +332,15 @@ async function inspect(px,py){
  }catch{
   if(current===serial)$('results').textContent='Could not read this location. Click again to retry.';
  }
+}
+let search;
+if(site?.layer.features){
+ const {setupSearch}=await import('./search.js');
+ search=setupSearch({
+  layer:site.layer.id,dictionary,hideDetails,lat,
+  view:()=>previous?.v===version?previous:null,
+  focus:(a,b,level)=>{x=a;y=b;z=level;draw()}
+ });
 }
 setPlace();new ResizeObserver(draw).observe(map);
 }

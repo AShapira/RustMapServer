@@ -23,10 +23,14 @@ def exercise(page, base):
     site = page.request.get(base + "layers").json()
     ids = [layer["id"] for layer in site["layers"]]
     assert page.locator("#list a").count() == len(ids)
-    assert page.locator("#services a").count() == 2 + site["wmts"]
+    assert page.locator("#services a").count() == 2 + site["wmts"] + site["features"]
     for link in page.locator("#services a").all():
         result = page.request.get(base + link.get_attribute("href"))
-        assert result.ok and b"GetCapabilities" in result.body()
+        assert result.ok
+        if link.get_attribute("href") == "features/":
+            assert any(l["rel"] == "data" for l in result.json()["links"])
+        else:
+            assert b"GetCapabilities" in result.body()
     for warning in site["warnings"]:
         assert warning in page.inner_text("#notice")
     page.fill("#filter", ids[0])
@@ -45,6 +49,7 @@ def exercise(page, base):
         for warning in data["warnings"]:
             assert warning in page.inner_text("#conflicts")
         page.wait_for_function("document.querySelector('#meter').style.width==='0px'")
+        assert page.locator("#searchToggle").is_visible() == (site["features"] and not sample)
         assert not page.inner_text("#msg")
         for cell in cells[:2]:
             page.select_option("#region", cell)
@@ -68,6 +73,67 @@ def exercise(page, base):
                 page.keyboard.press("Escape")
                 print(layer, cell, mode, "OK")
     assert not problems, problems
+
+
+def exercise_search(page, base):
+    """The configured suite publishes the known US5NY1BH cell as listed."""
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.on("request", lambda r: errors.append(r.url) if urlsplit(r.url)[:2] != urlsplit(base)[:2] else None)
+    page.set_viewport_size({"width": 1200, "height": 820})
+    page.goto(base + "viewer?layer=listed&mode=wms")
+    ready = "document.querySelector('#meter').style.width==='0px'"
+    page.wait_for_function(ready)
+    page.click("#searchToggle")
+    page.select_option("#objectType", "listed.BOYLAT")
+    assert "Buoy, lateral" in page.locator("#objectType option:checked").inner_text()
+    page.fill("#objectName", "a34")
+    page.click("#findObjects")
+    result = page.locator("#matchesList button").first
+    assert "Woodsburgh Channel Buoy A34" in result.inner_text()
+    assert page.locator("#matches").is_visible()
+    assert page.inner_text("#searchStatus") == "1 match."
+    result.click()
+    page.wait_for_function(ready)
+    assert result.get_attribute("aria-pressed") == "true"
+    amber = """() => {
+      const c = document.querySelector('#matches');
+      const p = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+      return p.some((v,i) => i%4===0 && v===255 && p[i+1]===190 && p[i+2]===64);
+    }"""
+    assert page.evaluate(amber)
+    if page.locator("#wmts").is_visible():
+        page.click("#wmts")
+        page.wait_for_function(ready)
+        assert page.evaluate(amber)
+    page.click("#clearSearch")
+    assert page.locator("#matches").is_hidden()
+    assert not page.input_value("#objectName")
+    page.click("#reset")
+    page.wait_for_function(ready)
+    page.select_option("#objectType", "listed.SOUNDG")
+    page.click("#findObjects")
+    result.wait_for()
+    assert page.locator("#matchesList button").count() == 25
+    assert "first 25" in page.inner_text("#searchStatus")
+    page.click("#reset")
+    assert page.locator("#matches").is_hidden()
+    page.wait_for_function(ready)
+    page.fill("#objectName", "No matching object")
+    page.click("#findObjects")
+    page.get_by_text("No matches in this map area.").wait_for()
+    # Below the demo's threshold the browser should not query the server.
+    requests = []
+    page.on("request", lambda r: requests.append(r.url) if "/items?" in r.url else None)
+    for _ in range(6):
+        page.click("#minus")
+    page.wait_for_function(ready)
+    page.click("#findObjects")
+    page.get_by_text("Zoom in to level 10 or closer to search.").wait_for()
+    assert not requests, requests
+    page.keyboard.press("Escape")
+    assert page.locator("#searchPanel").is_hidden()
+    assert not errors, errors
 
 
 if __name__ == "__main__":
