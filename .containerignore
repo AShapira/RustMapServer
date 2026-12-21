@@ -24,3 +24,4 @@
 !deploy/image/
 !deploy/image/config.yaml
 !deploy/image/IHO-TEST-NOTICE.txt
+!deploy/image/native.sh

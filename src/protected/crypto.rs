@@ -106,7 +106,8 @@ impl Permit {
             let member = zip
                 .by_index(0)
                 .map_err(|_| "SSE 16: unreadable compressed ENC")?;
-            if member.name() != name || member.is_dir() || member.crc32() != crc {
+            let filename = member.name().map_err(|_| "SSE 16: invalid ENC name")?;
+            if filename != name || member.is_dir() || member.crc32() != crc {
                 return Err("SSE 16: ENC name or declared checksum differs from catalogue".into());
             }
             let bytes = read_bounded(member, super::MAX_CLEAR, "SSE 16: invalid or oversized ENC")?;

@@ -15,6 +15,11 @@ def check(path):
             with tarfile.open(fileobj=image.extractfile(name), mode="r|*") as layer:
                 for member in layer:
                     p = PurePosixPath(member.name)
+                    if p.name in {"sh", "bash", "busybox", "apk", "apt", "dpkg", "tiffcrop"} and (
+                            p.parent.name in {"bin", "sbin"}):
+                        raise ValueError(f"Unexpected executable in {name}: {p}")
+                    if p.name.startswith(("libcurl", "libxml2", "libexpat", "libgssapi", "libkrb5")):
+                        raise ValueError(f"Unexpected network or XML dependency in {name}: {p}")
                     if not member.isfile():
                         continue
                     total += 1
@@ -26,13 +31,15 @@ def check(path):
                             or str(p).startswith("opt/rustmapserver/samples/")):
                         raise ValueError(f"Unexpected file in {name}: {p}")
     required = {"usr/local/bin/enc-server", "opt/rustmapserver/dictionary.json",
-                "config/config.yaml"}
+                "config/config.yaml", "usr/share/proj/proj.db", "etc/alpine-release",
+                "usr/share/gdal/s57attributes.csv", "usr/share/gdal/s57objectclasses.csv"}
     required.update("usr/share/doc/enc-server/" + name for name in
                     ["LICENSE", "NOTICE.md", "DejaVu-LICENSE.txt", "crates/index.txt",
-                     "debian-sources.txt", "portrayal/COPYING"])
+                     "native/GDAL.txt", "native/PROJ.txt", "native/geotiff.h", "portrayal/COPYING"])
     if required - seen:
         raise ValueError(f"Missing files: {sorted(required - seen)}")
     print(f"Checked {len(layers)} layers, {total} regular files")
+    return seen
 
 
 if __name__ == "__main__":

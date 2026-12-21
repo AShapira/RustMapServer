@@ -1,6 +1,6 @@
 # Running RustMapServer in an air-gapped network
 
-The release image is `ghcr.io/ashapira/rustmapserver:0.1.0`. For a local build, run `podman build -f Containerfile -t localhost/rustmapserver:0.1.0 .` online. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
+The release image reference is `ghcr.io/ashapira/rustmapserver:0.1.1`. For a local build, run `podman build -f Containerfile -t localhost/rustmapserver:0.1.1 .` online. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
 
 Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. File mode is independent of the legacy CLI options.
 

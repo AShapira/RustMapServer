@@ -1,5 +1,13 @@
 # Air-gapped deployment verification
 
+## 0.1.1 candidate, 21 December 2026
+
+The Linux amd64 Podman archive decreased from about 303 MiB to 59 MiB. The 0.1.1 archive passed the ten-layer file check. Syft 1.58.0 identified 13 Alpine packages and 165 Rust components. The inventory adds GDAL 3.13.4, PROJ 9.9.1 and GDAL's bundled libgeotiff 1.7.4. Grype 0.124.0 with its 20 December database reported zero findings for both the candidate archive and the completed SBOM. A separate test inventory with GDAL 3.12.4 triggered the High threshold. Reproduce with the [image audit commands](source.md#build-and-audit-the-image). Results apply to that build and database.
+
+All 36 Rust tests passed against the image toolchain with local NOAA and IHO exchanges. The configured HTTP suite passed, including warm restarts and cache limits. A separate client sharing the isolated network namespace of the read-only image verified readiness, capabilities, GetMap and GetTile with the S-63 sample disabled, missing and present. The missing mount produced a warning. The mounted sample exposed both expected cells. No chart data was included in the image.
+
+Run `python3 tests/image_http.py http://127.0.0.1:8080` from a client that can reach a running candidate with a writable cache and the US5NY1BH fixture. Add `--sample` when the optional IHO sample is enabled and mounted. This test does not require an in-image shell.
+
 ## 0.1.0 pre-release checks
 
 On RHEL 10 under WSL, a clean build reported `enc-server 0.1.0`. Formatting and Clippy passed. The chart-free suite passed 28 tests and skipped eight requiring external fixtures. All 36 passed with local exchanges and reference scenes. The HTTP tests exercised cached and in-memory operation, access control, reloads and pixel comparisons. Chromium tested WMS and WMTS, cell selection, object queries and both Norwegian test cells with external requests blocked.
