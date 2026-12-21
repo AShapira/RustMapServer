@@ -4,7 +4,7 @@ RustMapServer is free software under the GNU General Public License, version 3 o
 
 ## Source and changes
 
-RustMapServer 0.1.0 builds on the [standalone server from geoserver-enc-plugin 0.11.0](https://github.com/AShapira/geoserver-enc-plugin/tree/01bb888540a2bdb20118c7422956ec8c88e6cf20/standalone), distributed under GPL-2.0-or-later. Changes in December 2026 include the standalone build, YAML configuration, source selection, disk caching, browser directory, viewers and deployment files. The imported style compiler in tools/ comes from the same project. Its default output directory was changed for this repository.
+RustMapServer 0.1.1 builds on the [standalone server from geoserver-enc-plugin 0.11.0](https://github.com/AShapira/geoserver-enc-plugin/tree/01bb888540a2bdb20118c7422956ec8c88e6cf20/standalone), distributed under GPL-2.0-or-later. Changes in December 2026 include the standalone build, YAML configuration, source selection, disk caching, browser directory, viewers and deployment files. The imported style compiler in tools/ comes from the same project. Its default output directory was changed for this repository.
 
 The [source repository](https://github.com/AShapira/RustMapServer) includes build instructions, locked versions and style inputs. For a published image, open the [matching release](https://github.com/AShapira/RustMapServer/releases) by version for the corresponding source archive including Rust dependency sources. See [building from source](docs/source.md).
 
@@ -17,5 +17,5 @@ The conditional rendering procedures adapt S52GraphicFactory and EncFunctionFact
 ## Other components and data
 
 * The embedded DejaVu fonts retain their [Bitstream Vera and Arev notices](DejaVu-LICENSE.txt).
-* The container includes Rust dependency notices under /usr/share/doc/enc-server/crates. Supplemental MIT texts in licenses/ come from [rust-gdal](https://github.com/georust/gdal/blob/0b06a50a7d19ddd44f77e8c91599fd2d4384b12a/LICENSE.txt) and [rstar](https://github.com/georust/rstar/blob/c8c5bf9e41468281d030869d409e3f67f1aaf5b7/LICENSE-MIT) at their packaged revisions. Debian packages including GDAL retain their own notices under /usr/share/doc.
+* The container includes Rust dependency notices under /usr/share/doc/enc-server/crates. Supplemental MIT texts in licenses/ come from [rust-gdal](https://github.com/georust/gdal/blob/0b06a50a7d19ddd44f77e8c91599fd2d4384b12a/LICENSE.txt) and [rstar](https://github.com/georust/rstar/blob/c8c5bf9e41468281d030869d409e3f67f1aaf5b7/LICENSE-MIT) at their packaged revisions. The image includes GDAL, libgeotiff and PROJ notices under /usr/share/doc/enc-server/native. The Alpine package database records the runtime packages and licenses. The image build adapts the gdal 0.19.0 raster bindings for GDAL 3.13 (UInt8 and the new buffer-type flag).
 * Supply [NOAA ENC data](https://charts.noaa.gov/ENCs/ENCs.shtml) or other charts separately. Respect provider notices, permissions and updates. No chart delivery, permit or IHO test exchange is included. The [IHO test conditions](deploy/image/IHO-TEST-NOTICE.txt) apply separately to an optional mounted test copy.

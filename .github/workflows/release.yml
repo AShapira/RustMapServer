@@ -45,30 +45,59 @@ jobs:
           docker compose --env-file .env.example -f compose.yaml -f compose.s63.yaml config --quiet
 
   image:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'AShapira/RustMapServer'
     needs: check
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-    env:
-      IMAGE: ghcr.io/ashapira/rustmapserver
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Build and inspect the tagged image
+      - name: Build and inspect the Linux amd64 image
         run: |
-          docker build --provenance=false -f Containerfile --build-arg VERSION="$GITHUB_REF_NAME" \
-            --build-arg REVISION="$GITHUB_SHA" -t "$IMAGE:$GITHUB_REF_NAME" .
-          test "$(docker run --rm --read-only --network none "$IMAGE:$GITHUB_REF_NAME" --version)" = "enc-server $GITHUB_REF_NAME"
-          docker save "$IMAGE:$GITHUB_REF_NAME" -o "$RUNNER_TEMP/release.tar"
-          python3 tests/image.py "$RUNNER_TEMP/release.tar"
-      - name: Publish to GitHub Container Registry
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          image="ghcr.io/ashapira/rustmapserver:$version"
+          docker build --provenance=false -f Containerfile --build-arg VERSION="$version" \
+            --build-arg REVISION="$GITHUB_SHA" -t "$image" .
+          test "$(docker run --rm --read-only --network none "$image" --version)" = "enc-server $version"
+          docker save "$image" -o "$RUNNER_TEMP/release.tar"
+      - name: Scan all packages and native libraries
+        run: |
+          sh tools/scan-tools.sh "$RUNNER_TEMP/bin"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          grype db update
+          grype db status
+          python3 tests/scan_image.py "$RUNNER_TEMP/release.tar" "$RUNNER_TEMP/reports"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: image-reports
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.ref_type == 'tag'
+        with:
+          name: scanned-image
+          path: ${{ runner.temp }}/release.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'AShapira/RustMapServer'
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: scanned-image
+      - name: Publish the scanned image to GitHub Container Registry
         env:
+          IMAGE: ghcr.io/ashapira/rustmapserver
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          docker load -i release.tar
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
           docker push "$IMAGE:$GITHUB_REF_NAME"

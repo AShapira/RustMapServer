@@ -7,9 +7,11 @@ import sys
 
 
 def collect(out):
+    host = next(line.split()[1] for line in subprocess.check_output(
+        ["rustc", "-vV"], text=True).splitlines() if line.startswith("host:"))
     metadata = json.loads(subprocess.check_output([
         "cargo", "metadata", "--format-version", "1", "--locked", "--offline",
-        "--filter-platform", "x86_64-unknown-linux-gnu",
+        "--filter-platform", host, "--features", "generate-bindings",
     ]))
     extra = {"gdal": "georust-gdal-MIT.txt", "gdal-sys": "georust-gdal-MIT.txt",
              "rstar": "rstar-MIT.txt"}

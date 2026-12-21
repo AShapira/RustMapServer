@@ -223,8 +223,8 @@ impl Catalogue {
             zip::ZipArchive::new(Cursor::new(STYLE_LIBRARY)).map_err(|e| e.to_string())?;
         for i in 0..zip.len() {
             let mut file = zip.by_index(i).map_err(|e| e.to_string())?;
-            let Some((palette, asset)) = file
-                .name()
+            let name = file.name().map_err(|e| e.to_string())?;
+            let Some((palette, asset)) = name
                 .strip_prefix("enc-library-v1/symbols/")
                 .and_then(|s| s.strip_suffix(".png"))
                 .and_then(|s| s.split_once('_'))

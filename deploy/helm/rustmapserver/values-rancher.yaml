@@ -1,6 +1,6 @@
 image:
   repository: artifactory.intra.example/docker-local/rustmapserver
-  tag: "0.1.0"
+  tag: "0.1.1"
   pullPolicy: IfNotPresent
 imagePullSecrets:
   - name: artifactory-pull

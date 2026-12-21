@@ -1,6 +1,6 @@
 # Source for RustMapServer releases
 
-The [release list](https://github.com/AShapira/RustMapServer/releases) pairs each image digest with its tag. For [0.1.0](https://github.com/AShapira/RustMapServer/releases/tag/0.1.0), use `RustMapServer-0.1.0-source.tar.gz` for the reviewed Git tree plus the locked Rust crates and Cargo source configuration. The automatic GitHub source downloads contain the Git tree alone.
+The corresponding source archive for 0.1.1 is `RustMapServer-0.1.1-source.tar.gz`. It contains the project, locked Rust crates and Cargo source configuration, plus the GDAL and PROJ source tarballs under `native-sources/`. Automatic GitHub downloads contain only the Git tree. See the [release list](https://github.com/AShapira/RustMapServer/releases) for published versions.
 
 ## Build the server
 
@@ -13,7 +13,24 @@ target/release/enc-server --version
 python3 tools/notices.py target/third-party
 ```
 
-The [Containerfile](../Containerfile) builds the Linux amd64 image online. It includes the feature dictionary produced by `tools/dictionary.py` from GDAL data and the notices for the Rust build. Debian components keep their own licenses. The image records Debian source package names and versions in `/usr/share/doc/enc-server/debian-sources.txt`. Use the [Debian source archive](https://snapshot.debian.org/) with these exact versions. The application requires no runtime downloads.
+## Build and audit the image
+
+The [Containerfile](../Containerfile) targets Linux amd64. Build it online with Podman or Docker. It uses an Alpine 3.25 toolchain pinned by digest and current signed Alpine packages. The runtime contains a separate minimal APK root with musl, the C++ runtime, SQLite, JSON-C, zlib, TIFF and their dependencies. Its APK database identifies the installed versions. [Alpine aports](https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.25-stable) provides package recipes and source references.
+
+The build verifies the SHA-256 hashes in [native.sh](../deploy/image/native.sh), compiles PROJ without network or TIFF support and enables S-57 alongside GDAL's mandatory drivers. It uses Alpine's TIFF library without the TIFF command-line tools. The server only opens S-57. The image generates bindings against GDAL 3.13 headers and adapts two raster definitions in the isolated gdal 0.19.0 source copy. Native development builds can continue using the crate's prebuilt GDAL 3.4–3.12 bindings.
+
+```sh
+mkdir -p target/audit
+podman build -f Containerfile -t localhost/rustmapserver:0.1.1 .
+podman save -o target/audit/release.tar localhost/rustmapserver:0.1.1
+sh tools/scan-tools.sh target/audit/bin
+export PATH="$PWD/target/audit/bin:$PATH"
+grype db update
+grype db status
+python3 tests/scan_image.py target/audit/release.tar target/audit
+```
+
+The check inspects every layer, verifies Alpine and Rust package detection and adds GDAL, PROJ and bundled libgeotiff to Syft's inventory. It scans both the archive and that SBOM. High and Critical matches, including unfixed findings, block release. Keep the JSON reports, scan date and archive hash together. Database changes and different scanners can change the result. Repeat the check before deployment. Runtime operation requires no downloads.
 
 ## Rebuild the style archive
 
