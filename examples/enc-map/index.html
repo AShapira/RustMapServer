@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b303c">
+  <title>Chart explorer · RustMapServer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/map.js" defer></script>
+</head>
+<body>
+  <header>
+    <svg viewBox="0 0 40 40" width="40" height="40" fill="none" aria-hidden="true">
+      <circle cx="20" cy="20" r="16" stroke="#72d6c5" stroke-width="1.6"/>
+      <path d="M20 0v7m0 26v7M0 20h7m26 0h7" stroke="#72d6c5" stroke-width="1.6"/>
+      <path d="m27 8-3.7 14.2L13 32l3.7-14.2Z" fill="#72d6c5"/><path d="m27 8-3.7 14.2-6.6-4.4Z" fill="white"/>
+    </svg>
+    <h1>Chart explorer</h1><span class="brand">RustMapServer</span>
+    <div id="state" role="status">Connecting…</div>
+  </header>
+  <aside>
+    <div class="line"><h2>Map layers <span id="count"></span></h2>
+      <button id="refresh" aria-label="Refresh capabilities" title="Refresh capabilities">
+        <svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1.5 7M20 4v6h-6"/></svg>
+      </button>
+    </div>
+    <div id="layers" aria-label="Discovered layers"></div>
+    <select id="mobile" aria-label="Map layer"></select>
+    <section class="source">
+      <small>GETCAPABILITIES</small>
+      <a id="source" target="_blank" rel="noopener"></a>
+      <div id="credit"></div>
+    </section>
+  </aside>
+  <main>
+    <div class="toolbar">
+      <select id="place" aria-label="Chart view" title="Chart view"></select>
+      <div class="tabs" role="group" aria-label="Map service">
+        <button id="wms" aria-pressed="true">WMS</button>
+        <button id="wmts" aria-pressed="false" disabled>WMTS</button>
+      </div>
+      <select id="style" aria-label="Chart style" title="Chart style"></select>
+    </div>
+    <div id="map">
+      <canvas id="chart" tabindex="0" aria-label="ENC map. Drag to pan, scroll to zoom, click to identify. Use arrow keys, plus, minus or Home."></canvas>
+      <div class="controls">
+        <button id="in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+        <button id="out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        <button id="home" title="Reset view" aria-label="Reset view"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></svg></button>
+      </div>
+      <div id="message" role="status">Reading capabilities…</div>
+      <article hidden id="info">
+        <button id="close" aria-label="Close object details">×</button>
+        <small>CHART OBJECT</small><h3 id="object"></h3><dl id="details"></dl>
+      </article>
+      <div id="warning" hidden></div>
+    </div>
+    <footer>
+      <span id="zoom"></span><span id="coords"></span>
+      <span class="hint">Click to inspect</span><strong>Not for navigation</strong>
+    </footer>
+  </main>
+</body>
+</html>

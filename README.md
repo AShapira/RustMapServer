@@ -22,6 +22,8 @@ Open [the layer directory](http://127.0.0.1:8080/) for GetCapabilities links and
 
 For [object search and OGC API Features](#search-chart-objects), enable `server.features` in the YAML configuration. This opt-in publishes downloadable S-57 vector data.
 
+The [standalone web client demo](examples/enc-map/README.md) discovers chart layers through GetCapabilities, displays WMS maps and optional WMTS tiles, and identifies chart objects on click. It runs locally with Python 3 and a modern browser, including on an air-gapped network.
+
 ## Air-gapped deployment
 
 Use the [deployment guide](docs/deployment.md), [Podman Desktop Compose example with NGINX](deploy/compose/README.md) or [Rancher Helm chart](deploy/helm/rustmapserver/README.md). Once the images are in your internal registry, mount `/config` and `/charts` read-only and a dedicated writable volume at `/cache`. Open the server root for layer counts, service capabilities and chart viewers. A restart applies changes.
