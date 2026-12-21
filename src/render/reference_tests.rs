@@ -42,7 +42,7 @@ fn recorded_noaa_reference_scenes() {
     let exchanges = env::var_os("ENC_REFERENCE_EXCHANGES").expect(
         "set ENC_REFERENCE_EXCHANGES to an ENC_ROOT containing the three recorded NOAA cells",
     );
-    let captures = repo.join("evidence/portrayal-2026-11-17");
+    let captures = repo.join("tests/fixtures/portrayal");
     // Allow two percentage points for platform and rasterizer differences.
     for (name, opencpn_min, plugin_min) in [
         ("day", 76., 82.),

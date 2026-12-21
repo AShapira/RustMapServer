@@ -171,7 +171,7 @@ cache=$(mktemp -d "$HOME/enc-s57.XXXXXXXX")
 
 The 2 GiB disk budget covers catalogue metadata, decoded S-57 cells and requested WMTS tiles. The default 256 MiB RAM budget is separate. S-63 and mixed maps stay memory-only. Run `./run-readonly` without cache options for the original strict mode.
 
-See [configuration, storage and deployment](docs/cache.md) and the [full NOAA benchmark](evidence/noaa-cache/README.md).
+See [configuration, storage and deployment](docs/cache.md) and the [NOAA benchmark summary and archive](docs/cache.md#historical-noaa-cache-benchmark).
 
 ## Protected test exchanges and access with the legacy CLI
 
@@ -215,7 +215,7 @@ In YAML mode, stage a new delivery and restart the container. In legacy CLI mode
 
 See the [offline verification record](docs/offline-checks.md) for test scope, commands and the site acceptance checklist.
 
-Run the release build above before the live test. The default Rust suite needs no charts. For all tests, set the three paths below to the external exchanges. The reference scenes use US5NY1BH, US5CA1CK and US5CA6EE under the same ENC_ROOT. The recorded images and scene definitions are included under `evidence/`.
+Run the release build above before the live test. The default Rust suite needs no charts. For all tests, set the three paths below to the external exchanges. The reference scenes use US5NY1BH, US5CA1CK and US5CA6EE under the same ENC_ROOT. The recorded images and scene definitions are in [tests/fixtures/portrayal](tests/fixtures/portrayal).
 
 ```sh
 cargo test --release --locked

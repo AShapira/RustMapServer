@@ -58,9 +58,30 @@ On SELinux hosts use storage already labeled for the container or arrange approp
 - **Updates.** Restart file-mode deployments to pick up new source paths. In CLI mode supply immutable versioned directories or ZIPs and send SIGHUP after switching deliveries. Changed cells get fresh keys. The complete catalogue fingerprint and portrayal revision invalidate tiles, including neighbors affected by labels or coverage changes. A late write remains tied to its original generation. Preserve the current source until outstanding requests finish. A bad update keeps the previous public catalogue. Existing access and S-63 suspension rules still apply.
 - **Storage.** Files are disposable versioned binary records with bounded lengths and checksums. Successful writes publish by same-directory rename. One writer accounts for temporary space and evicts least recently used entries, preferring cells and tiles over index records. Recency is process-local. Oversized records, low space, corruption or failed writes fall back to verified inputs. Invalid source data still fails validation. The disk budget cannot make a single cell fit an undersized RAM budget.
 
+## Historical NOAA cache benchmark
+
+The original trial used the 14 November 2026 NOAA snapshot with 7,114 active cells. The table shows medians across five paired trials on RHEL 10 under WSL. The largest gains came from reusing previously cached data. First visits still require chart decoding, and the tile throughput figures reflect repeated loopback requests.
+
+| Workload | Control | With optimization |
+| --- | ---: | ---: |
+| Restart to readiness | 24.953 s | 1.178 s |
+| Reload to first updated map | 26.097 s | 1.850 s |
+| WMS revisit p95 | 603.3 ms | 202.8 ms |
+| WMTS with shared rendering | 44.4 tiles/s | 55.1 tiles/s |
+| WMTS with persisted tiles | 55.1 tiles/s | 1,671.8 tiles/s |
+
+The [benchmark archive](benchmarks/noaa-cache-2026-11-14.tar.gz) preserves the original report, workload manifest, raw measurements and paired scores. To check pixel hashes and reproduce the scores without downloading charts, run these commands from the repository root.
+
+```sh
+work=$(mktemp -d)
+tar -xzf docs/benchmarks/noaa-cache-2026-11-14.tar.gz -C "$work"
+python3 tests/score_cache.py "$work/noaa-cache" --csv "$work/replayed.csv"
+cmp "$work/noaa-cache/pairs.csv" "$work/replayed.csv"
+```
+
 ## Repeat the experiment
 
-See the [measured results](../evidence/noaa-cache/README.md). Use a dedicated scratch directory, Python 3 with Pillow, and the retained 14 November 2026 NOAA snapshot with 7,280 base files. The fixture expects 7,114 active cells and US5NY1AI edition 5, update 1. A different snapshot requires reviewing the fixture counts and changed map first.
+Use a dedicated scratch directory, Python 3 with Pillow, and the retained 14 November 2026 NOAA snapshot with 7,280 base files. The fixture expects 7,114 active cells and US5NY1AI edition 5, update 1. A different snapshot requires reviewing the fixture counts and changed map first.
 
 ```sh
 cargo build --release --locked
