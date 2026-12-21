@@ -1,0 +1,24 @@
+{
+  "cell": "US5CA1CK",
+  "center": [
+    -118.4259333,
+    32.803625
+  ],
+  "ppm": 0.2,
+  "mercator_k0": 0.9996,
+  "width": 1278,
+  "height": 936,
+  "bbox3857": [
+    -13186310.870185586,
+    3866926.4443012164,
+    -13179918.313162776,
+    3871608.317050316
+  ],
+  "reference_crop": [
+    1,
+    0,
+    1279,
+    936
+  ],
+  "wms_url": "http://127.0.0.1:18080/geoserver/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=reference_sector%3Achart_day&SRS=EPSG%3A3857&BBOX=-13186310.870185586%2C3866926.4443012164%2C-13179918.313162776%2C3871608.317050316&WIDTH=1278&HEIGHT=936&FORMAT=image%2Fpng&SCALEMETHOD=Accurate"
+}

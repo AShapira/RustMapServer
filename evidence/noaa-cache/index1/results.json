@@ -1,0 +1,197 @@
+{
+ "fill": {
+  "ready": 25.11066913997638,
+  "parts": "index",
+  "workers": 4,
+  "ram": 256,
+  "extra": [],
+  "initial": {
+   "CELL_HITS": 0,
+   "CORRUPT": 0,
+   "DECODES": 0,
+   "DRAWS": 0,
+   "EVICTIONS": 0,
+   "EVICT_RAM": 0,
+   "IMPORTS": 7280,
+   "INDEX_HITS": 0,
+   "JOINED": 0,
+   "PEAK_DISK": 31494144,
+   "RAM_HITS": 0,
+   "SKIPS": 0,
+   "TILE_HITS": 0,
+   "WRITES": 7280,
+   "WRITE_ERRORS": 0,
+   "disk_bytes": 31494144
+  },
+  "cpu_s": 24.78,
+  "peak_kib": 75748,
+  "final": {
+   "CELL_HITS": 0,
+   "CORRUPT": 0,
+   "DECODES": 0,
+   "DRAWS": 0,
+   "EVICTIONS": 0,
+   "EVICT_RAM": 0,
+   "IMPORTS": 7280,
+   "INDEX_HITS": 0,
+   "JOINED": 0,
+   "PEAK_DISK": 31494144,
+   "RAM_HITS": 0,
+   "SKIPS": 0,
+   "TILE_HITS": 0,
+   "WRITES": 7280,
+   "WRITE_ERRORS": 0,
+   "disk_bytes": 31494144
+  }
+ },
+ "on": {
+  "ready": 1.1640687879989855,
+  "parts": "index",
+  "workers": 4,
+  "ram": 256,
+  "extra": [],
+  "initial": {
+   "CELL_HITS": 0,
+   "CORRUPT": 0,
+   "DECODES": 0,
+   "DRAWS": 0,
+   "EVICTIONS": 0,
+   "EVICT_RAM": 0,
+   "IMPORTS": 0,
+   "INDEX_HITS": 7280,
+   "JOINED": 0,
+   "PEAK_DISK": 31494144,
+   "RAM_HITS": 0,
+   "SKIPS": 0,
+   "TILE_HITS": 0,
+   "WRITES": 0,
+   "WRITE_ERRORS": 0,
+   "disk_bytes": 31494144
+  },
+  "publication": 1.4258943099994212,
+  "reload": 2.1233948130102362,
+  "changed": [
+   {
+    "sec": 0.749977213999955,
+    "ms": [
+     749.714
+    ],
+    "status": [
+     200
+    ],
+    "hash": [
+     "3cbfb2fdd20ff7340a8ed806e4212562d9b0da476b12693d519e3a4c32326dbc"
+    ]
+   },
+   {
+    "sec": 0.6907363389909733,
+    "ms": [
+     690.608
+    ],
+    "status": [
+     200
+    ],
+    "hash": [
+     "7e993db50bfb063aa23c356a6c67b906b037514e805304aa6d219bbcc9198abb"
+    ]
+   }
+  ],
+  "cpu_s": 3.5,
+  "peak_kib": 281664,
+  "final": {
+   "CELL_HITS": 0,
+   "CORRUPT": 0,
+   "DECODES": 20,
+   "DRAWS": 0,
+   "EVICTIONS": 0,
+   "EVICT_RAM": 0,
+   "IMPORTS": 1,
+   "INDEX_HITS": 14559,
+   "JOINED": 0,
+   "PEAK_DISK": 31498240,
+   "RAM_HITS": 0,
+   "SKIPS": 0,
+   "TILE_HITS": 0,
+   "WRITES": 1,
+   "WRITE_ERRORS": 0,
+   "disk_bytes": 31498240
+  }
+ },
+ "off": {
+  "ready": 24.95288101598271,
+  "parts": "",
+  "workers": 4,
+  "ram": 256,
+  "extra": [],
+  "initial": {
+   "CELL_HITS": 0,
+   "CORRUPT": 0,
+   "DECODES": 0,
+   "DRAWS": 0,
+   "EVICTIONS": 0,
+   "EVICT_RAM": 0,
+   "IMPORTS": 7280,
+   "INDEX_HITS": 0,
+   "JOINED": 0,
+   "PEAK_DISK": 0,
+   "RAM_HITS": 0,
+   "SKIPS": 0,
+   "TILE_HITS": 0,
+   "WRITES": 0,
+   "WRITE_ERRORS": 0,
+   "disk_bytes": 0
+  },
+  "publication": 25.555188411992276,
+  "reload": 26.09728305999306,
+  "changed": [
+   {
+    "sec": 0.6742778850020841,
+    "ms": [
+     674.169
+    ],
+    "status": [
+     200
+    ],
+    "hash": [
+     "3cbfb2fdd20ff7340a8ed806e4212562d9b0da476b12693d519e3a4c32326dbc"
+    ]
+   },
+   {
+    "sec": 0.5359598950017244,
+    "ms": [
+     535.869
+    ],
+    "status": [
+     200
+    ],
+    "hash": [
+     "7e993db50bfb063aa23c356a6c67b906b037514e805304aa6d219bbcc9198abb"
+    ]
+   }
+  ],
+  "cpu_s": 51.32,
+  "peak_kib": 475092,
+  "final": {
+   "CELL_HITS": 0,
+   "CORRUPT": 0,
+   "DECODES": 20,
+   "DRAWS": 0,
+   "EVICTIONS": 0,
+   "EVICT_RAM": 0,
+   "IMPORTS": 14560,
+   "INDEX_HITS": 0,
+   "JOINED": 0,
+   "PEAK_DISK": 0,
+   "RAM_HITS": 0,
+   "SKIPS": 0,
+   "TILE_HITS": 0,
+   "WRITES": 0,
+   "WRITE_ERRORS": 0,
+   "disk_bytes": 0
+  }
+ },
+ "binary": "0b2aeb08f790c7813ad2d917905bc2a59b0dac41f66b9e2776ea3af5dbd869ac",
+ "affinity": [
+  2
+ ]
+}

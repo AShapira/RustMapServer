@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NOAA charts | RustMapServer</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;background:#102638;color:#f7fafc;font:14px 'Segoe UI',system-ui,sans-serif}
+header,footer,label,nav,section,button{display:flex;align-items:center}header,footer{padding:0 20px;gap:16px;flex-shrink:0}
+header{height:68px;box-shadow:0 2px 9px #0002;z-index:2}section{gap:10px;margin-right:6px}h1{font-size:20px;letter-spacing:-.5px;margin:0;font-weight:630;white-space:nowrap}
+svg{flex:none}label,nav{background:#1b374b;border:1px solid #38566b;border-radius:8px;height:38px}label{padding-left:11px;gap:7px;color:#9cddd5}label:focus-within{outline:2px solid #aae3dd}
+select,button{cursor:pointer;color:inherit;font:inherit;border:0;background:none}select{color:#fff;padding:0 9px 0 0;height:100%;outline:0;font-weight:500}option,optgroup{color:#132c40;background:#fff}#region{max-width:230px}
+nav{margin-left:auto;padding:3px}nav button{font-size:12px;letter-spacing:.4px;font-weight:600;padding:0 13px;height:100%;border-radius:5px;color:#b8cedb}button:hover{background:#ffffff18}button[aria-pressed=true]{color:#112c3b;background:#92e0d4}
+main{position:relative;flex:1;min-height:0;background:#d9e6eb;overflow:hidden;outline:0;isolation:isolate}
+canvas{display:block;cursor:grab;touch-action:none;position:absolute;top:0;left:0;transform-origin:0 0}canvas:active{cursor:grabbing}
+aside{position:absolute;right:16px;top:16px;display:grid;gap:10px}
+aside div,#scale,#msg{background:#fffffff5;box-shadow:0 2px 9px #182d4240;color:#183245;border-radius:8px}
+aside button{justify-content:center;width:40px;height:40px;border-radius:8px;font-size:24px;font-weight:500}aside button:hover{background:#e0edef}aside button+button{border-top:1px solid #d6e1e8;border-radius:0 0 8px 8px}
+#scale{position:absolute;bottom:14px;left:16px;padding:5px 10px;font-size:12px;font-weight:600;text-align:center}#line{height:5px;border:2px solid #173142;border-top:0;margin:3px auto}
+#msg{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);padding:9px 15px;font-weight:550;text-align:center}#msg:empty{display:none}
+footer{min-height:37px;justify-content:space-between;color:#c3d4de;font-size:12px;font-variant-numeric:tabular-nums}footer span{white-space:nowrap}
+#disk{color:#9fe0d4;display:flex;align-items:center;gap:7px}#disk:before{content:'';width:7px;height:7px;border-radius:50%;background:#67d9bc}
+#meter{position:absolute;top:0;left:0;height:3px;background:#009987;transition:width .22s}#z{position:absolute;bottom:14px;right:16px;background:#102638dc;padding:5px 10px;font-size:12px;border-radius:5px}
+@media(max-width:940px){header,footer{padding:0 12px;gap:9px}h1{font-size:17px}#coord{display:none}section{margin:0}}
+@media(max-width:740px){header{height:auto;flex-wrap:wrap;padding:10px 12px;gap:8px}#place{order:4;width:100%;height:34px}#region{max-width:100%;width:100%}footer{padding:7px 12px;flex-wrap:wrap;gap:4px 12px;font-size:11px}#version{display:none}nav button{padding:0 9px}section svg{width:26px}label{padding-left:7px}}
+@media(max-width:490px){h1{font-size:16px}section svg,#color svg{display:none}nav button{padding:0 6px}header{gap:6px}select{font-size:13px}.wide{display:none}}
+[hidden]{display:none!important}
+canvas{cursor:crosshair}
+#tip{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);background:#102638ef;color:#fff;border-radius:7px;padding:8px 13px;pointer-events:none;font-size:13px;white-space:nowrap}
+#msg:not(:empty)~#tip,#pick:not([hidden])~#tip{display:none}
+#warnings{position:absolute;bottom:0;left:0;right:0;z-index:5;background:#ffe164;color:#2d2404;padding:8px 16px;border-top:1px solid #bf981d;text-align:center;font-size:13px;line-height:1.45;font-weight:500}
+#warnings strong{display:block;letter-spacing:.04em;font-size:12px}
+body.iho #map{--notice:74px}
+body.iho #scale,body.iho #z,body.iho #tip,body.iho #msg{bottom:calc(var(--notice) + 14px)}
+body.iho #pick{max-height:calc(100% - var(--notice) - 46px)}
+body.iho #pick.above{top:12px}
+@media(max-width:700px){body.iho #pick{max-height:min(45%,calc(100% - var(--notice) - 22px));bottom:calc(var(--notice) + 10px)}body.iho #tip{bottom:calc(var(--notice) + 55px)}#warnings{padding:6px 10px;font-size:12px}}
+#place input{border:0;border-right:1px solid #61868a;background:transparent;color:white;width:84px;padding:6px 8px}
+#place input::placeholder{color:#b5d2d2}
+#home{color:#9ce1d5;text-decoration:none;font-size:14px}
+#conflicts{background:#ffefc0;color:#563d12;max-height:96px;overflow:auto;padding:10px 16px}
+html[data-hosted] section{min-width:0}
+html[data-hosted] h1{max-width:32vw;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:820px){html[data-hosted] header{flex-wrap:wrap;height:auto;padding-block:10px}html[data-hosted] h1{max-width:55vw}}
+</style><link rel="stylesheet" href="objects.css"><script src="objects.js"></script>
+<header><a id="home" href="./" hidden>&larr; Layers</a>
+<section><svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="#91e1d5" stroke-width="1.6"><circle cx="18" cy="18" r="14"/><path d="M18 0v7M0 18h7m22 0h7M18 29v7"/><path d="m24 6-2 15-10 9 2-15Z" fill="#91e1d5" stroke="none"/><path d="m14 15 8 6-10 9Z" fill="#528598" stroke="none"/></svg><h1>NOAA charts</h1></section>
+<label id="place"><svg width="17" height="18" viewBox="0 0 20 22" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M17 9q0 4-7 11Q3 13 3 9a7 7 0 0 1 14 0Z"/><circle cx="10" cy="9" r="2.5"/></svg><select id="region" aria-label="Go to chart region"></select></label>
+<nav aria-label="Map service"><button id="wmts" title="Cached chart tiles">WMTS</button><button id="wms" title="Render a single map for this view">WMS</button></nav>
+<label id="color"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="4"/><path d="M10 0v4m0 12v4M0 10h4m12 0h4M3 3l2.5 2.5m9 9L17 17m0-14-2.5 2.5m-9 9L3 17"/></svg><select id="palette" aria-label="Chart palette"><option value="day">Day</option><option value="dusk">Dusk</option><option value="night">Night</option></select></label>
+</header><div id="conflicts" role="alert" hidden></div>
+<main id="map" aria-label="NOAA S-57 electronic chart. Drag to pan, scroll to zoom, or use arrow keys." tabindex="0">
+<canvas id="chart"></canvas>
+<aside><div><button id="plus" title="Zoom in" aria-label="Zoom in">+</button><button id="minus" title="Zoom out" aria-label="Zoom out">&minus;</button></div>
+<div><button id="reset" title="Reset to selected region" aria-label="Reset to selected region"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 0v6m0 12v6M0 12h6m12 0h6"/></svg></button></div>
+<div><button id="full" title="Full screen" aria-label="Full screen"><svg width="19" height="19" viewBox="0 0 20 20" stroke="currentColor" stroke-width="2" fill="none"><path d="M2 8V2h6m4 0h6v6m0 4v6h-6m-4 0H2v-6"/></svg></button></div></aside>
+<div id="pin" hidden></div>
+<article id="pick" hidden aria-label="Chart object information">
+<div id="pickhead"><strong>Object details</strong><span id="source"></span><button id="dismiss" aria-label="Close details" title="Close (Esc)">&times;</button></div>
+<div id="results" aria-live="polite"></div>
+</article>
+<div id="scale"><span></span><div id="line"></div></div><div id="msg" role="status"></div><div id="z"></div><div id="tip">Click a chart object to inspect it</div><div id="meter"></div>
+<div id="warnings" role="status" hidden></div>
+</main>
+<footer><span id="catalogue">S-57</span><span id="coord"></span><span id="disk" hidden></span><span id="disclaimer">Not for navigation</span></footer>
+<script>
+const $=id=>document.getElementById(id), region=$('region'), canvas=$('chart'), map=$('map'), palette=$('palette');
+async function start(){
+const params=new URLSearchParams(location.search);
+const hosted=location.pathname.endsWith('/viewer');
+const site=hosted?await fetch('cells/'+encodeURIComponent(params.get('layer')||'enc')).then(r=>{
+ if(!r.ok)throw Error('Unknown layer');
+ return r.json();
+}):null;
+const iho=hosted?site.layer.id==='enc_s63_test':location.pathname==='/iho';
+if(iho){
+ document.body.classList.add('iho');
+ document.querySelector('h1').textContent='IHO S-63';
+ $('catalogue').textContent='S-63 \u00b7 Test 5.1 \u00b7 Norway';
+ $('wmts').title='Protected chart tiles';
+ map.setAttribute('aria-label','IHO S-63 test chart. Click to identify an object.');
+}
+const locations=hosted?Object.create(null):iho?{
+ NO5F1615:['Norway | NO5F1615',7.781,63.0975,15],
+ NO4D0512:['Norway | NO4D0512',6.39,57.94,13],
+}: {
+ ny:['New York Harbor',-74.025,40.689,14], sf:['San Francisco Bay',-122.455,37.811,14], seattle:['Seattle | Elliott Bay',-122.36,47.602,14],
+ miami:['Miami | Biscayne Bay',-80.148,25.768,14], boston:['Boston Harbor',-71.035,42.357,14], la:['Los Angeles Harbor',-118.255,33.732,14],
+ chesapeake:['Chesapeake Bay',-76.305,36.935,13], longisland:['Long Island',-73.6875,40.6125,15], lakes:['Great Lakes | Chicago',-87.605,41.887,14],
+ alaska:['Alaska | Juneau',-134.407,58.286,14], hawaii:['Hawaii | Honolulu',-157.88,21.299,14], pr:['Puerto Rico | San Juan',-66.114,18.456,14],
+ us:['Continental US',-96.8,38.2,4]};
+if(hosted){
+ document.documentElement.setAttribute('data-hosted','');
+ $('home').hidden=false;
+ $('wmts').hidden=!site.wmts;
+ document.querySelector('h1').textContent=site.layer.title;
+ map.setAttribute('aria-label',site.layer.title+' chart. Drag to pan, scroll to zoom or click to inspect.');
+ $('catalogue').textContent=(iho?'IHO S-63 test data':'S-57')+' \u00b7 '+site.cells.length+' cells';
+ if(site.warnings.length){
+  $('conflicts').hidden=false;
+  $('conflicts').textContent=site.warnings.join(' ');
+ }
+ // Derive the initial resolution from the selected cell's scale, not
+ // the combined bounds, which can include thousands of miles of water.
+ for(const cell of site.cells){
+  if(!cell.center)continue;
+  const [lon,latitude]=cell.center;
+  const [w,s,e,n]=cell.bounds;
+  const width=((e-w+360)%360)||360;
+  const cos=Math.max(.08,Math.cos(latitude*Math.PI/180));
+  const fit=Math.floor(Math.log2(Math.min(map.clientWidth*360/width,map.clientHeight*360*cos/Math.max(1e-9,n-s))*.85/256));
+  const min=Math.ceil(Math.log2(156543.034*cos/(cell.scale*.00028*1.65)));
+  const z=Math.max(3,Math.min(22,Math.max(fit,cell.usage===1?3:min)));
+  locations[cell.id]=[cell.id+' \u00b7 1:'+cell.scale.toLocaleString(),lon,latitude,z];
+ }
+ if(!Object.keys(locations).length)throw Error('No coverage');
+}
+for(const [id,p] of Object.entries(locations))region.add(new Option(p[0],id));
+if(hosted){
+ region.value=site.cells.find(c=>c.center).id;
+ region.setAttribute('aria-label','Jump to cell');
+ if(site.cells.length>20){
+  const search=document.createElement('input');
+  search.type='search';search.placeholder='Find cell';
+  search.setAttribute('aria-label','Filter chart cells');
+  search.oninput=()=>{
+   const needle=search.value.trim().toUpperCase();
+   const current=region.value;
+   for(const option of region.options)option.hidden=!option.value.includes(needle)&&option.value!==current;
+  };
+  search.onkeydown=e=>{
+   if(e.key==='Enter'){
+    const id=Object.keys(locations).find(key=>key.includes(search.value.trim().toUpperCase()));
+    if(id){region.value=id;setPlace()}
+   }
+  };
+  region.before(search);
+ }
+}
+if(Object.hasOwn(locations,params.get('area')))region.value=params.get('area');
+let method=(hosted&&!site.wmts)||params.get('mode')==='wms'||(iho&&params.get('mode')!=='wmts')?'wms':'wmts',x,y,z,version=0,timer,drag,previous;
+const edge=20037508.342789244,lat=v=>Math.atan(Math.sinh(Math.PI*(1-2*v)))*180/Math.PI,clamp=(a,l,h)=>Math.max(l,Math.min(a,h));
+const side=()=>256*2**z;
+function setPlace(){
+ const [name,lon,latitude,lev]=locations[region.value];
+ z=Math.max(lev,Math.ceil(Math.log2(Math.max(map.clientWidth,map.clientHeight)/256)));x=(lon+180)/360;y=(1-Math.asinh(Math.tan(latitude*Math.PI/180))/Math.PI)/2;
+ document.title=name+(hosted?' | '+site.layer.title:iho?' | IHO S-63 test':' | NOAA charts'); draw();
+}
+function position(px=0,py=0){
+ const a=lat(y+py/side()),b=360*(x+px/side())-180;
+ $('coord').textContent=Math.abs(a).toFixed(4)+'\u00b0 '+(a>=0?'N':'S')+'   /   '+Math.abs(b).toFixed(4)+'\u00b0 '+(b>=0?'E':'W');
+}
+function preview(dx=0,dy=0){
+ if(!previous)return;
+ const k=side()/previous.s;
+ canvas.style.transform='translate('+Math.round(map.clientWidth/2+(previous.x-x)*side()-previous.w*k/2+dx)+'px,'+Math.round(map.clientHeight/2+(previous.y-y)*side()-previous.h*k/2+dy)+'px) scale('+k+')';
+}
+function zoom(d,px=0,py=0){
+ const s=side();z=clamp(z+d,Math.max(3,Math.ceil(Math.log2(Math.max(map.clientWidth,map.clientHeight)/256))),22);x+=px*(1/s-1/side());y+=py*(1/s-1/side());draw();
+}
+function draw(){
+ const s=side(),w=map.clientWidth,h=map.clientHeight;
+ if(!w||!h)return;
+ const v=++version;hideDetails();
+ x=clamp(x,Math.min(.5,w/2/s),Math.max(.5,1-w/2/s));y=clamp(y,Math.min(.5,h/2/s),Math.max(.5,1-h/2/s));
+ clearTimeout(timer); preview();position();
+ $('z').textContent='Z'+z+'  \u00b7  EPSG:3857';
+ $('msg').textContent='';$('meter').style.width='8%';
+ for(const id of ['wms','wmts'])$(id).setAttribute('aria-pressed',id===method);
+ const mpp=2*edge*Math.cos(lat(y)*Math.PI/180)/s;
+ const unit=10**Math.floor(Math.log10(120*mpp)),len=[5,2,1].find(n=>unit*n<=120*mpp)*unit;
+ $('line').style.width=Math.round(len/mpp)+'px';$('scale').firstChild.textContent=len>=1000?len/1000+' km':len+' m';
+ timer=setTimeout(()=>paint(v,w,h,s),90);
+}
+const wait=n=>new Promise(resolve=>setTimeout(resolve,n));
+function showWarnings(messages,viewport){
+ const banner=$('warnings');
+ banner.replaceChildren();
+ for(const message of messages)element(banner,banner.childElementCount?'div':'strong',message);
+ banner.hidden=!messages.size;
+ $('disclaimer').hidden=messages.size>0;
+ // WMS already reserves space for the warning in the map image.
+ if(viewport)map.style.setProperty('--notice',banner.offsetHeight+'px');
+ else map.style.removeProperty('--notice');
+}
+async function get(url,v,messages){
+ for(let n=0;n<5&&v===version;n++){
+  const headers=messages?{'X-ENC-Warnings':'viewport'}:{};
+  const response=await fetch(url,{cache:'no-store',headers});
+  if(response.ok){
+   if(messages){
+    const list=JSON.parse(response.headers.get('X-ENC-Warnings'));
+    if(!Array.isArray(list)||list.some(m=>typeof m!=='string'||!m))throw Error('warnings');
+    for(const message of list)messages.add(message);
+   }
+   return createImageBitmap(await response.blob());
+  }
+  if(response.status!==503)throw Error('map');await wait(130*2**n);
+ }
+ if(v===version)throw Error('busy');
+}
+function mapUrl(service,p){
+ if(!hosted)return '/'+service+'?'+new URLSearchParams(p);
+ const common={SERVICE:service.toUpperCase(),FORMAT:'image/png'};
+ const args=service==='wmts'?{
+  VERSION:'1.0.0',REQUEST:'GetTile',LAYER:site.layer.id,STYLE:p.style,
+  TILEMATRIXSET:'WebMercatorQuad',TILEMATRIX:p.z,TILEROW:p.y,TILECOL:p.x
+ }:{
+  VERSION:'1.1.1',REQUEST:'GetMap',LAYERS:site.layer.id,STYLES:p.style,
+  SRS:'EPSG:3857',BBOX:p.bbox,WIDTH:p.w,HEIGHT:p.h,TRANSPARENT:'TRUE'
+ };
+ return service+'?'+new URLSearchParams({...common,...args});
+}
+async function paint(v,w,h,s){
+ const style=palette.value,left=Math.round(x*s-w/2),top=Math.round(y*s-h/2),buffer=document.createElement('canvas');
+ buffer.width=w;buffer.height=h;
+ const ctx=buffer.getContext('2d'), jobs=[];
+ const messages=iho&&method==='wmts'?new Set():null;
+ ctx.fillStyle={day:'#e2ebef',dusk:'#344454',night:'#142435'}[style];ctx.fillRect(0,0,w,h);
+ const notice=setTimeout(()=>{if(v===version)$('msg').textContent='Loading '+locations[region.value][0]+'\u2026'},450);
+ try{
+  if(method==='wms'){
+   const k=Math.min(1,3200/w,2200/h),bbox=[left*2*edge/s-edge,edge-(top+h)*2*edge/s,(left+w)*2*edge/s-edge,edge-top*2*edge/s];
+   jobs.push([mapUrl('wms',{style,bbox:bbox.join(','),w:Math.floor(w*k),h:Math.floor(h*k)}),0,0,w,h]);
+  }else{
+   for(let b=Math.floor(top/512)*2;b*256<top+h;b+=2)for(let a=Math.floor(left/512)*2;a*256<left+w;a+=2){
+    for(let j=b;j<b+2;j++)for(let i=a;i<a+2;i++){
+     const dx=i*256-left,dy=j*256-top;
+     if(dx<=-256||dx>=w||dy<=-256||dy>=h||i<0||j<0||i>=s/256||j>=s/256)continue;
+     jobs.push([mapUrl('wmts',{style,z,x:i,y:j}),dx,dy,256,256]);
+    }
+   }
+  }
+  let next=0,done=0;
+  async function worker(){
+   while(next<jobs.length&&v===version){
+    const [url,dx,dy,ww,hh]=jobs[next++],img=await get(url,v,messages);
+    if(v!==version){img?.close();return}
+    ctx.drawImage(img,dx,dy,ww,hh);img.close();$('meter').style.width=8+92*(++done/jobs.length)+'%';
+   }
+  }
+  await Promise.all(Array.from({length:Math.min(iho?2:4,jobs.length)},worker));
+  if(v!==version)return;
+  canvas.width=w;canvas.height=h;canvas.getContext('2d').drawImage(buffer,0,0);canvas.style.transform='none';
+  // Commit the mosaic and its notices together, only for the current view.
+  if(iho)showWarnings(messages??new Set(),!!messages);
+  previous={x,y,w,h,s,v,jobs,messages};$('msg').textContent='';
+  if(reselect){const [px,py]=reselect;reselect=null;inspect(px,py)}
+  if(!iho)fetch('cache').then(r=>r.json()).then(d=>{if(Number.isFinite(d.mib)){$('disk').hidden=false;$('disk').textContent='Cache  '+Math.round(d.mib)+' MiB'}}).catch(()=>{});
+ }catch(e){if(v===version)$('msg').textContent='Map unavailable. Reset the view to retry.'}
+ finally{clearTimeout(notice);if(v===version)$('meter').style.width='0'}
+}
+region.onchange=setPlace;palette.onchange=draw;$('reset').onclick=setPlace;
+for(const id of ['wms','wmts'])$(id).onclick=()=>{reselect=selection;method=id;draw()};
+$('plus').onclick=()=>zoom(1);$('minus').onclick=()=>zoom(-1);$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+map.addEventListener('wheel',e=>{e.preventDefault();const r=map.getBoundingClientRect();zoom(e.deltaY<0?1:-1,e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)},{passive:false});
+canvas.ondblclick=e=>zoom(1,e.offsetX-map.clientWidth/2,e.offsetY-map.clientHeight/2);
+canvas.onpointerdown=e=>{if(!e.isPrimary)return;map.focus();canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]};
+canvas.onpointermove=e=>{if(drag)preview(e.clientX-drag[0],e.clientY-drag[1]);else{const r=map.getBoundingClientRect();position(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)}};
+canvas.onpointerup=e=>{
+ if(!drag||!e.isPrimary)return;
+ const dx=e.clientX-drag[0],dy=e.clientY-drag[1];drag=null;
+ if(Math.hypot(dx,dy)<5){
+   preview();const r=map.getBoundingClientRect();
+   inspect(Math.floor(e.clientX-r.left),Math.floor(e.clientY-r.top));return
+ }
+ x-=dx/side();y-=dy/side();draw();
+};
+canvas.onpointercancel=()=>{drag=null;draw()};canvas.onpointerleave=()=>position();
+map.onkeydown=e=>{if(e.target!==map)return;if(e.key==='Enter'){inspect(Math.floor(map.clientWidth/2),Math.floor(map.clientHeight/2));return}const d={ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(d){e.preventDefault();x+=d[0]*160/side();y+=d[1]*160/side();draw()}else if(e.key==='+'||e.key==='=')zoom(1);else if(e.key==='-')zoom(-1)};
+let serial=0, selection=null, reselect=null;
+const dictionary=fetch('metadata').then(r=>r.json()).then(meta=>{
+ if(meta.cells){
+  const date=new Date(meta.date+'T00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+  $('catalogue').textContent='S-57 \u00b7 '+meta.cells.toLocaleString('en-US')+' active cells \u00b7 '+date;
+ }
+ return meta;
+}).catch(()=>({}));
+function hideDetails(){
+ serial++;selection=null;$('pick').hidden=true;$('pin').hidden=true;
+}
+$('dismiss').onclick=hideDetails;
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){reselect=null;hideDetails()}});
+async function inspect(px,py){
+ if(!previous||previous.v!==version)return;
+ // Reuse the exact URL and footprint of the bitmap under the pointer. This
+ // also handles partially clipped edge tiles and downsampled WMS requests.
+ const job=previous.jobs.find(([,x,y,w,h])=>px>=x&&px<x+w&&py>=y&&py<y+h);
+ if(!job)return;
+ const [url,left,top,w,h]=job;
+ const q=new URL(url,location.href).searchParams;
+ const i=Math.floor((px-left)*(Number(q.get(hosted?'WIDTH':'w'))||256)/w);
+ const j=Math.floor((py-top)*(Number(q.get(hosted?'HEIGHT':'h'))||256)/h);
+ const current=++serial;selection=[px,py];
+ $('tip').hidden=true;
+ $('pick').classList.toggle('right',px<map.clientWidth/2);
+ $('pick').classList.toggle('above',py>map.clientHeight/2);
+ $('pick').hidden=false;$('pin').hidden=false;
+ $('pin').style.left=px+'px';$('pin').style.top=py+'px';
+ $('source').textContent=method.toUpperCase()+' \u00b7 GetFeatureInfo';
+ $('results').textContent='Reading chart objects\u2026';
+ try{
+  let target=url+'&i='+i+'&j='+j;
+  if(hosted){
+   const fields=method==='wmts'?{I:i,J:j,INFOFORMAT:'application/json'}:
+    {X:i,Y:j,QUERY_LAYERS:site.layer.id,INFO_FORMAT:'application/json'};
+   for(const [key,value] of Object.entries({...fields,REQUEST:'GetFeatureInfo',FEATURE_COUNT:16,BUFFER:18}))q.set(key,value);
+   target=method+'?'+q;
+  }
+  const r=await fetch(target,{cache:'no-store'});
+  if(!r.ok)throw Error('query');
+  const result=await r.json(), meta=await dictionary;
+  if(current!==serial)return;
+  if(previous.messages)result.warnings=result.warnings?.filter(m=>!previous.messages.has(m));
+  present(result,meta);
+ }catch{
+  if(current===serial)$('results').textContent='Could not read this location. Click again to retry.';
+ }
+}
+setPlace();new ResizeObserver(draw).observe(map);
+}
+start().catch(()=>{
+ $('home').hidden=false;
+ $('tip').hidden=true;
+ $('msg').textContent='Layer unavailable. Return to the directory to choose a chart.';
+});
+</script></html>

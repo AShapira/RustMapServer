@@ -1,0 +1,27 @@
+#pin{position:absolute;pointer-events:none;transform:translate(-50%,-50%);height:34px;width:34px;border:3px solid #f95827;border-radius:50%;box-shadow:0 0 0 2px white,0 1px 6px #0007,inset 0 0 0 1px white}
+#pick{position:absolute;top:16px;left:16px;width:min(355px,calc(100% - 84px));background:#fff;color:#163145;border-radius:12px;box-shadow:0 5px 26px #12293850;overflow:auto;max-height:calc(100% - 80px);overscroll-behavior:contain;scrollbar-width:thin}
+#pick.right{left:auto;right:72px}
+#pickhead,.browse,.browse span{display:flex;align-items:center}
+#pickhead{position:sticky;top:0;background:#123248;color:white;padding:12px 16px;gap:8px;z-index:1}
+#pickhead strong{font-size:15px}#source{font-size:11px;color:#a2eee2;font-weight:650;letter-spacing:.6px}
+#dismiss{margin-left:auto;color:#fff}#pick button{padding:0;justify-content:center;width:28px;height:28px;border-radius:6px;font-size:22px}
+#results{padding:15px 18px 18px;line-height:1.42;overflow-wrap:anywhere}
+.browse{justify-content:space-between;gap:8px;color:#536777;font-weight:500;font-size:13px;margin-bottom:10px}
+.browse span{gap:5px}.browse button{background:#edf3f7;color:#133046}.browse button:hover{background:#c9e7e7}
+#pick h2{font-size:20px;line-height:1.24;letter-spacing:-.35px;margin:4px 0 8px}
+#pick small{color:#506778;font-size:12px;display:block;line-height:1.5}
+#pick .kind{color:#006d65;font-weight:650;font-size:13px}
+#pick dl{margin:14px 0 8px;padding:0;font-size:13px}
+#pick dl div{display:grid;grid-template-columns:42% 1fr;gap:10px;border-top:1px solid #e2e9ee;padding:7px 0}
+#pick dt{color:#526778}#pick dd{margin:0;font-weight:550}#pick summary{cursor:pointer;color:#09645e;font-weight:600;font-size:13px;padding:6px 0}
+#pick details dl{margin-top:6px;font-size:12px;font-family:Consolas,monospace}
+#pick p{font-size:13px;line-height:1.45}
+@media(max-width:700px){#pick,#pick.right{width:calc(100% - 24px);left:12px;right:auto;bottom:10px;top:auto;max-height:45%}#pick.above{bottom:auto;top:10px;width:calc(100% - 84px)}#tip{bottom:55px}}
+
+#pick{font:14px 'Segoe UI',system-ui,sans-serif;z-index:4}
+#pick button{display:flex;align-items:center;cursor:pointer;line-height:1;border:0;color:#123248}
+#pick #dismiss{background:none;color:white}
+#pick #dismiss:hover{background:#ffffff22}
+#pick .warning{background:#fff4cf;padding:6px 10px;margin:0 0 12px;border-radius:6px}
+#pick .warning summary{padding:3px 0;color:#785000;font-size:12px}
+#pick .warning p{color:#5b4000;font-size:12px;margin:6px 0}

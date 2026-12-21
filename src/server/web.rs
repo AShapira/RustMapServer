@@ -1,0 +1,246 @@
+//! Offline UI. Routes are installed only for the startup-only file configuration.
+use super::*;
+use crate::chart::{CellMeta, Polygon};
+use axum::body::Bytes;
+use serde_json::{json, Value};
+
+const HTML: &str = "text/html; charset=utf-8";
+const JSON: &str = "application/json";
+
+// Find a wide, covered scanline interval. A bounding box midpoint can lie
+// between islands, in an exclusion, or on the wrong side of the date line.
+fn spans(p: &Polygon, y: f64, mid: f64) -> Vec<[f64; 2]> {
+    let x = |a: f64| mid + (a - mid + 180.).rem_euclid(360.) - 180.;
+    let mut cuts = Vec::new();
+    for ring in p {
+        for edge in ring.windows(2) {
+            let [[a, b], [c, d]] = [edge[0], edge[1]];
+            if (b > y) != (d > y) {
+                cuts.push(x(a) + (x(c) - x(a)) * (y - b) / (d - b));
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    cuts.as_chunks::<2>().0.to_vec()
+}
+fn center(m: &CellMeta) -> Option<[f64; 2]> {
+    let [w, s, e, n] = m.bbox;
+    let mid = w + (e - w).rem_euclid(360.) * 0.5;
+    let mut best = None;
+    let mut width = 0.;
+    let mut try_y = |y: f64| {
+        let mut holes: Vec<_> = m.exclusions.iter().flat_map(|p| spans(p, y, mid)).collect();
+        holes.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        for [left, right] in m.coverage.iter().flat_map(|p| spans(p, y, mid)) {
+            let mut start = left;
+            for &[a, b] in holes.iter().chain(std::iter::once(&[right, right])) {
+                let stop = a.min(right);
+                if stop - start > width {
+                    width = stop - start;
+                    best = Some([((start + stop) * 0.5 + 180.).rem_euclid(360.) - 180., y]);
+                }
+                start = start.max(b);
+                if start >= right {
+                    break;
+                }
+            }
+        }
+        width > 0.
+    };
+    let mut found = try_y((s + n) * 0.5);
+    if !found {
+        for i in 0..16 {
+            if try_y(s + (n - s) * (i as f64 + 0.5) / 16.) {
+                found = true;
+                break;
+            }
+        }
+    }
+    if !found {
+        // Very thin or disjoint areas can fall between the regular samples.
+        let mut ys: Vec<_> = m
+            .coverage
+            .iter()
+            .chain(&m.exclusions)
+            .flatten()
+            .flatten()
+            .map(|p| p[1])
+            .collect();
+        ys.sort_by(f64::total_cmp);
+        for pair in ys.windows(2) {
+            if pair[0] != pair[1] && try_y((pair[0] + pair[1]) * 0.5) {
+                break;
+            }
+        }
+    }
+    best
+}
+
+fn info(m: &CellMeta) -> Value {
+    json!({"id":m.id,"edition":m.edition,"update":m.update,"scale":m.scale,
+        "usage":m.usage,"bounds":m.bbox,"center":center(m)})
+}
+
+// The two mounted test cells are already decoded for the viewer. Prefer
+// a chart object inside coverage over a land-only or open-water midpoint.
+fn sample_info(cell: &crate::chart::Cell) -> Value {
+    let mut value = info(&cell.meta);
+    let Some([lon, lat]) = center(&cell.meta) else {
+        return value;
+    };
+    let mut closest = f64::INFINITY;
+    for f in &cell.features {
+        let crate::chart::Geometry::Point([x, y, _]) = f.geometry else {
+            continue;
+        };
+        if !matches!(
+            f.class.as_str(),
+            "LIGHTS" | "WRECKS" | "BOYLAT" | "BCNLAT" | "BOYCAR"
+        ) {
+            continue;
+        }
+        let dist = (x - lon).hypot(y - lat);
+        if dist >= closest {
+            continue;
+        }
+        let covers = |p: &Polygon| spans(p, y, lon).iter().any(|[a, b]| *a <= x && x <= *b);
+        if cell.meta.coverage.iter().any(covers) && !cell.meta.exclusions.iter().any(covers) {
+            closest = dist;
+            value["center"] = json!([x, y]);
+        }
+    }
+    value
+}
+
+fn asset(body: impl Into<Bytes>, kind: &'static str) -> axum::routing::MethodRouter<Arc<Runtime>> {
+    let bytes = body.into();
+    get(move || async move { response(StatusCode::OK, kind, bytes) })
+}
+pub(super) fn routes(
+    mut router: Router<Arc<Runtime>>,
+    rt: &Runtime,
+    opts: &Options,
+) -> Result<Router<Arc<Runtime>>, String> {
+    let snapshot = rt.current();
+    let h = &snapshot.holdings;
+    let mut list = Vec::new();
+    let mut cells = std::collections::BTreeMap::new();
+    for layer in h.layers(&h.public_grant(), false) {
+        let mut entries: Vec<Value> = if layer.name == ogc::TEST {
+            let test = h.test.as_ref().ok_or("Missing test data")?;
+            test.ids()
+                .map(|id| test.decode(id).map(|c| sample_info(&c)))
+                .collect::<Result<_, _>>()?
+        } else {
+            h.plain(layer.name)?.cells().iter().map(info).collect()
+        };
+        entries.sort_by_key(|c| {
+            (
+                c["center"].is_null(),
+                c["usage"] == 99,
+                (layer.name == ogc::TEST).then(|| c["scale"].as_u64()),
+                c["usage"] != 1,
+                std::cmp::Reverse(c["scale"].as_u64()),
+            )
+        });
+        let kind = if layer.name == ogc::TEST {
+            "S-63 test"
+        } else if layer.name == ogc::OPEN {
+            "Combined"
+        } else {
+            let source = &opts.file.as_ref().unwrap().sources[layer.name];
+            if source.catalog.is_some() {
+                "Catalog"
+            } else if source.cell.is_some() {
+                "Cell"
+            } else {
+                "Directory"
+            }
+        };
+        let summary = json!({"id":layer.name,"title":layer.title,"bounds":layer.bounds,"count":entries.len(),"kind":kind});
+        list.push(summary.clone());
+        let warnings = if layer.name == ogc::OPEN {
+            h.registry.warnings.as_slice()
+        } else {
+            &[]
+        };
+        cells.insert(
+            layer.name.to_owned(),
+            Bytes::from(
+                json!({"layer":summary,"cells":entries,"wmts":opts.wmts,"warnings":warnings})
+                    .to_string(),
+            ),
+        );
+    }
+    let directory = json!({"layers":list,"wmts":opts.wmts,"warnings":h.registry.warnings});
+    let dictionary =
+        std::fs::read("/opt/rustmapserver/dictionary.json").unwrap_or_else(|_| b"{}".to_vec());
+    let cache = rt.storage.clone();
+    let limit = opts.storage.disk_cache_mib;
+    let cells = Arc::new(cells);
+    router = router
+        .route("/", asset(include_str!("../../viewer/index.html"), HTML))
+        .route(
+            "/viewer",
+            asset(include_str!("../../viewer/noaa.html"), HTML),
+        )
+        .route(
+            "/objects.css",
+            asset(include_str!("../../viewer/objects.css"), "text/css"),
+        )
+        .route(
+            "/objects.js",
+            asset(include_str!("../../viewer/objects.js"), "text/javascript"),
+        )
+        .route("/metadata", asset(dictionary, JSON))
+        .route("/layers", asset(directory.to_string(), JSON))
+        .route(
+            "/cells/{id}",
+            get(
+                move |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    match cells.get(&id) {
+                        Some(v) => response(StatusCode::OK, JSON, v.clone()),
+                        None => response(StatusCode::NOT_FOUND, JSON, "{}"),
+                    }
+                },
+            ),
+        )
+        .route(
+            "/cache",
+            get(move || async move {
+                let data = cache
+                    .store(cache::Part::Index)
+                    .map(|store| json!({"mib":store.usage() as f64/1048576.,"limit":limit}))
+                    .unwrap_or(json!({}));
+                response(StatusCode::OK, JSON, data.to_string())
+            }),
+        );
+    Ok(router)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn rect(w: f64, e: f64) -> Polygon {
+        vec![vec![[w, 0.], [e, 0.], [e, 1.], [w, 1.], [w, 0.]]]
+    }
+    #[test]
+    fn centers_avoid_gaps_and_outlying_exclusions() {
+        let mut m = CellMeta {
+            id: "TEST1234".into(),
+            edition: 1,
+            update: 0,
+            usage: 5,
+            scale: 10000,
+            bbox: [6., 0., 7., 1.],
+            coverage: vec![rect(6., 7.)],
+            exclusions: vec![rect(5., 6.1), rect(6.4, 6.6)],
+        };
+        let p = center(&m).unwrap();
+        assert!((6.1..6.4).contains(&p[0]) || (6.6..7.).contains(&p[0]));
+        m.bbox = [179., 0., -179., 1.];
+        m.coverage = vec![rect(179., -179.)];
+        m.exclusions.clear();
+        assert!(center(&m).unwrap()[0].abs() > 179.);
+    }
+}

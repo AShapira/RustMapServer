@@ -1,0 +1,851 @@
+use crate::access::{Grant, Policy, Seats};
+use crate::cache;
+use crate::chart::{
+    registry::{Named, Registry},
+    Catalog,
+};
+use crate::config::Config;
+mod web;
+use crate::ogc::{self, Error, Layer, Operation, Query, Version};
+use crate::protected::IhoTestExchange;
+use crate::render::{self, Map, Palette};
+use axum::{
+    body::Body,
+    extract::{RawQuery, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Router,
+};
+use clap::Parser;
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{Arc, Mutex, RwLock},
+    time::Instant,
+};
+use tiny_skia::Pixmap;
+use tokio::sync::Semaphore;
+use url::Url;
+
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Serve electronic navigational charts from read-only originals and process memory"
+)]
+struct Options {
+    /// Read the complete deployment configuration at startup.
+    #[arg(long, exclusive = true)]
+    config: Option<PathBuf>,
+    #[arg(skip)]
+    file: Option<Config>,
+    #[command(flatten)]
+    storage: cache::Config,
+    /// Original unencrypted S-57 exchange directory or ZIP containing base cells and updates.
+    #[arg(long)]
+    charts: Option<PathBuf>,
+    /// Original IHO S-63 Appendix 1 v1.5 test ZIP or supported test exchange directory.
+    #[arg(long, requires = "access")]
+    s63_test: Option<PathBuf>,
+    /// JSON access policy containing individual bearer-token hashes and grants.
+    #[arg(long)]
+    access: Option<PathBuf>,
+    #[arg(long, default_value = "127.0.0.1:8080")]
+    listen: SocketAddr,
+    /// Externally reachable base URL including any reverse-proxy path prefix.
+    #[arg(long)]
+    public_url: Option<Url>,
+    /// Budget for decoded S-57 cells in MiB. Raster buffers and catalogue memory are additional.
+    #[arg(long, default_value_t=256, value_parser=clap::value_parser!(u32).range(1..=16384))]
+    cache_mib: u32,
+    /// Maximum parallel rendering requests. Additional requests receive 503.
+    #[arg(long, default_value_t=2, value_parser=clap::value_parser!(u32).range(1..=64))]
+    workers: u32,
+    /// Render overlapping public tile requests independently (comparison control).
+    #[arg(long)]
+    no_tile_sharing: bool,
+    /// Also serve WMTS 1.0.0 at /wmts.
+    #[arg(long)]
+    wmts: bool,
+}
+
+impl Options {
+    fn inputs(&self) -> Vec<&std::path::Path> {
+        if let Some(config) = &self.file {
+            return self
+                .config
+                .as_deref()
+                .into_iter()
+                .chain((!config.sources.is_empty()).then_some(config.charts_root.as_path()))
+                .collect();
+        }
+        [&self.charts, &self.s63_test, &self.access]
+            .into_iter()
+            .filter_map(|p| p.as_deref())
+            .collect()
+    }
+}
+struct Holdings {
+    registry: Registry,
+    sample: bool,
+    test: Option<IhoTestExchange>,
+}
+fn envelope(bounds: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
+    bounds
+        .map(|[w, s, e, n]| {
+            if w > e {
+                [-180.0, s, 180.0, n]
+            } else {
+                [w, s, e, n]
+            }
+        })
+        .reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        })
+}
+impl Holdings {
+    fn load(options: &Options, storage: Arc<cache::Cache>) -> Result<Self, String> {
+        storage.check_paths(&options.inputs())?;
+        let bytes = usize::try_from(u64::from(options.cache_mib) * 1024 * 1024)
+            .map_err(|_| "cache size exceeds address space")?;
+        if let Some(cfg) = &options.file {
+            let mut registry = Registry::load(cfg, bytes, storage)?;
+            let test = if cfg.s63_sample.enabled {
+                match IhoTestExchange::mounted_sample() {
+                    Ok(test) => Some(test),
+                    Err(e) => {
+                        eprintln!("S-63 sample unavailable: {e}");
+                        registry
+                            .warnings
+                            .push("S-63 sample unavailable. Check the server log.".into());
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            if registry.layers.is_empty() && test.is_none() {
+                return Err("No chart sources available".into());
+            }
+            return Ok(Self {
+                registry,
+                sample: test.is_some(),
+                test,
+            });
+        }
+        let mut registry = Registry::default();
+        if let Some(path) = &options.charts {
+            registry.layers.insert(
+                ogc::OPEN.into(),
+                Named {
+                    title: "Electronic navigational charts".into(),
+                    catalog: Catalog::load(path, bytes, storage)?,
+                },
+            );
+        }
+        let test = options
+            .s63_test
+            .as_deref()
+            .map(IhoTestExchange::open)
+            .transpose()?;
+        Ok(Self {
+            registry,
+            sample: false,
+            test,
+        })
+    }
+    fn plain(&self, name: &str) -> Result<&Catalog, String> {
+        self.registry
+            .layers
+            .get(name)
+            .map(|l| &l.catalog)
+            .ok_or_else(|| "Unavailable chart collection".into())
+    }
+    fn public_grant(&self) -> Grant {
+        let mut g = Grant::default();
+        if let Some(test) = self.test.as_ref().filter(|_| self.sample) {
+            g.cells = test.ids().map(str::to_owned).collect();
+            g.tiles = true;
+            g.feature_info = true;
+        }
+        g
+    }
+    fn validate_policy(&self, policy: Option<&Policy>) -> Result<(), String> {
+        if let Some(policy) = policy {
+            let ids = self
+                .test
+                .as_ref()
+                .map(|t| t.ids().collect::<Vec<_>>())
+                .unwrap_or_default();
+            policy.validate_cells(&ids)?;
+        }
+        Ok(())
+    }
+    fn layers(&self, grant: &Grant, tile: bool) -> Vec<Layer<'_>> {
+        let mut layers = Vec::new();
+        for (id, layer) in &self.registry.layers {
+            if let Some(bounds) = envelope(layer.catalog.cells().iter().map(|c| c.bbox)) {
+                layers.push(Layer {
+                    name: id,
+                    title: &layer.title,
+                    queryable: true,
+                    bounds,
+                });
+            }
+        }
+        if let Some(test) = &self.test {
+            if !tile || grant.tiles {
+                if let Some(bounds) = envelope(grant.cells.iter().filter_map(|id| test.bounds(id)))
+                {
+                    layers.push(Layer {
+                        name: ogc::TEST,
+                        queryable: grant.feature_info,
+                        title: "IHO S-63 test charts",
+                        bounds,
+                    });
+                }
+            }
+        }
+        layers
+    }
+}
+
+struct Snapshot {
+    holdings: Arc<Holdings>,
+    policy: Option<Arc<Policy>>,
+    locked: bool,
+    protected_ready: bool,
+}
+struct Runtime {
+    tile_slots: Arc<Semaphore>,
+    groups: Option<crate::tiles::Groups>,
+    storage: Arc<cache::Cache>,
+    live: RwLock<Arc<Snapshot>>,
+    workers: Arc<Semaphore>,
+    seats: Mutex<Seats>,
+    base: String,
+}
+impl Runtime {
+    fn current(&self) -> Arc<Snapshot> {
+        Arc::clone(&self.live.read().unwrap_or_else(|p| p.into_inner()))
+    }
+    fn install(&self, snapshot: Snapshot) {
+        *self.live.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(snapshot);
+    }
+}
+struct Lease {
+    runtime: Arc<Runtime>,
+    user: [u8; 32],
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.runtime
+            .seats
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .release(self.user);
+    }
+}
+fn response(status: StatusCode, kind: &'static str, body: impl Into<Body>) -> Response {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, kind)
+        .header(header::CACHE_CONTROL, "private, no-store")
+        .header(header::VARY, "Authorization")
+        .header("x-content-type-options", "nosniff")
+        .body(body.into())
+        .unwrap()
+}
+// The IHO viewer can display the warnings for a whole tile mosaic together.
+// A normal GetTile response must remain self-contained.
+const WARNINGS: &str = "x-enc-warnings";
+
+fn unavailable() -> Response {
+    let mut r = response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "text/plain",
+        "Service temporarily unavailable. Retry this request.\n",
+    );
+    r.headers_mut()
+        .insert(header::RETRY_AFTER, "2".parse().unwrap());
+    r
+}
+fn ogc_error(v: Version, error: Error) -> Response {
+    let kind = if v == Version::Wms111 {
+        "application/vnd.ogc.se_xml"
+    } else {
+        "text/xml"
+    };
+    response(StatusCode::BAD_REQUEST, kind, error.xml(v))
+}
+
+async fn health(State(rt): State<Arc<Runtime>>) -> impl IntoResponse {
+    if rt.current().locked {
+        unavailable()
+    } else {
+        response(StatusCode::OK, "text/plain", "ready\n")
+    }
+}
+async fn wms(
+    State(rt): State<Arc<Runtime>>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    serve(rt, raw, headers, false).await
+}
+async fn wmts(
+    State(rt): State<Arc<Runtime>>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    serve(rt, raw, headers, true).await
+}
+async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: bool) -> Response {
+    let snapshot = rt.current();
+    if snapshot.locked {
+        return unavailable();
+    }
+    let mut grant = match &snapshot.policy {
+        Some(policy) => match policy.authenticate(
+            headers
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok()),
+        ) {
+            Some(grant) => grant,
+            None => {
+                let mut r = response(
+                    StatusCode::UNAUTHORIZED,
+                    "text/plain",
+                    "A valid bearer credential is required.\n",
+                );
+                r.headers_mut().insert(
+                    header::WWW_AUTHENTICATE,
+                    "Bearer realm=\"ENC\"".parse().unwrap(),
+                );
+                return r;
+            }
+        },
+        None => snapshot.holdings.public_grant(),
+    };
+    let query = match Query::parse(raw.as_deref().unwrap_or("")) {
+        Ok(q) => q,
+        Err(e) => return ogc_error(if tile { Version::Wmts } else { Version::Wms130 }, e),
+    };
+    let version = query.version(tile);
+    if !snapshot.protected_ready {
+        grant.cells.clear();
+    }
+    let layers = snapshot.holdings.layers(&grant, tile);
+    match ogc::operation(&query, version) {
+        Err(e) => ogc_error(version, e),
+        Ok(Operation::Capabilities) => {
+            let content_type = if version == Version::Wms111 {
+                "application/vnd.ogc.wms_xml"
+            } else {
+                "text/xml"
+            };
+            response(
+                StatusCode::OK,
+                content_type,
+                ogc::document(version, &layers, &rt.base),
+            )
+        }
+        Ok(Operation::Picture {
+            map,
+            layers: requested,
+            tile: tile_index,
+            info,
+        }) => {
+            if requested
+                .iter()
+                .any(|(name, _)| !layers.iter().any(|layer| layer.name == name))
+            {
+                return ogc_error(
+                    version,
+                    Error::new(
+                        if tile {
+                            "InvalidParameterValue"
+                        } else {
+                            "LayerNotDefined"
+                        },
+                        if tile { "LAYER" } else { "LAYERS" },
+                        "Unknown or unavailable layer",
+                    ),
+                );
+            }
+            if let Some(q) = &info {
+                if q.layers.iter().any(|name| {
+                    !layers
+                        .iter()
+                        .any(|layer| layer.name == name && layer.queryable)
+                }) {
+                    return ogc_error(
+                        version,
+                        if tile {
+                            Error::new(
+                                "OperationNotSupported",
+                                "GetFeatureInfo",
+                                "Layer is not queryable",
+                            )
+                        } else {
+                            Error::new(
+                                "LayerNotQueryable",
+                                "QUERY_LAYERS",
+                                "Layer is not queryable",
+                            )
+                        },
+                    );
+                }
+            }
+            let content_type = info.as_ref().map_or("image/png", |q| q.format);
+            let protected = requested.iter().any(|(name, _)| name == ogc::TEST);
+            let viewport = protected
+                && tile
+                && info.is_none()
+                && headers.get(WARNINGS).is_some_and(|v| v == "viewport");
+            let holdings = snapshot.holdings.clone();
+            let result = if let Some(tile) =
+                tile_index.filter(|_| info.is_none() && !protected && requested.len() == 1)
+            {
+                let Ok(slot) = rt.tile_slots.clone().try_acquire_owned() else {
+                    return unavailable();
+                };
+                let rt = rt.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _slot = slot;
+                    let catalog = holdings.plain(&requested[0].0)?;
+                    crate::tiles::render(
+                        &catalog.generation,
+                        &tile,
+                        &map,
+                        rt.groups.as_ref(),
+                        rt.storage.store(cache::Part::Tiles),
+                        |expanded| {
+                            let _worker =
+                                rt.workers.try_acquire().map_err(|_| PictureError::Busy)?;
+                            cache::count(&cache::DRAWS);
+                            picture(&holdings, &grant, expanded, &requested, None)
+                        },
+                    )
+                    .map(|bytes| (bytes, None))
+                })
+                .await
+            } else {
+                let Ok(worker) = rt.workers.clone().try_acquire_owned() else {
+                    return unavailable();
+                };
+                let lease = if protected && !holdings.sample {
+                    let Some(policy) = &snapshot.policy else {
+                        return unavailable();
+                    };
+                    if !rt.seats.lock().unwrap_or_else(|p| p.into_inner()).acquire(
+                        grant.principal,
+                        policy.seats,
+                        Instant::now(),
+                    ) {
+                        return response(
+                            StatusCode::TOO_MANY_REQUESTS,
+                            "text/plain",
+                            "All protected chart seats are in use.\n",
+                        );
+                    }
+                    Some(Lease {
+                        runtime: rt.clone(),
+                        user: grant.principal,
+                    })
+                } else {
+                    None
+                };
+                tokio::task::spawn_blocking(move || {
+                    let (_worker, _seat) = (worker, lease);
+                    if let Some(info) = info {
+                        return identify(&holdings, &grant, &map, tile_index, &info, !protected)
+                            .map(|bytes| (bytes, None));
+                    }
+                    let mut messages = viewport.then(Vec::new);
+                    let bytes = picture(&holdings, &grant, &map, &requested, messages.as_mut())?
+                        .encode_png()
+                        .map_err(|_| "could not encode map")?;
+                    Ok((bytes, messages))
+                })
+                .await
+            };
+            let current = rt.current();
+            if !Arc::ptr_eq(&snapshot, &current) {
+                if current.locked || protected {
+                    return unavailable();
+                }
+                if let Some(policy) = &current.policy {
+                    let token = headers
+                        .get(header::AUTHORIZATION)
+                        .and_then(|h| h.to_str().ok());
+                    if policy.authenticate(token).is_none() {
+                        return unavailable();
+                    }
+                }
+            }
+            match result {
+                Ok(Ok((bytes, messages))) => {
+                    let mut reply = response(StatusCode::OK, content_type, bytes);
+                    if protected && tile {
+                        reply
+                            .headers_mut()
+                            .append(header::VARY, WARNINGS.parse().unwrap());
+                    }
+                    if let Some(messages) = messages {
+                        let Some(value) = serde_json::to_string(&messages)
+                            .ok()
+                            .and_then(|s| s.parse().ok())
+                        else {
+                            return unavailable();
+                        };
+                        reply.headers_mut().insert(WARNINGS, value);
+                    }
+                    reply
+                }
+                Ok(Err(PictureError::WarningSize)) => ogc_error(
+                    version,
+                    Error::new(
+                        "InvalidParameterValue",
+                        "WIDTH",
+                        "Image dimensions are too small to show all required chart warnings",
+                    ),
+                ),
+                Ok(Err(PictureError::Data(reason))) => {
+                    eprintln!("Map unavailable: {reason}");
+                    response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "text/xml",
+                        Error::new("NoApplicableCode", "", "Chart rendering is unavailable")
+                            .xml(version),
+                    )
+                }
+                Ok(Err(PictureError::Busy)) | Err(_) => unavailable(),
+            }
+        }
+    }
+}
+
+fn intersects(view: [f64; 4], cell: [f64; 4]) -> bool {
+    let [w, s, mut e, n] = view;
+    if e < w {
+        e += 360.0;
+    }
+    n >= cell[1]
+        && s <= cell[3]
+        && [-360.0, 0.0, 360.0]
+            .iter()
+            .any(|d| cell[0] + d <= e && cell[2] + d >= w)
+}
+#[derive(Clone)]
+pub(crate) enum PictureError {
+    Busy,
+    Data(String),
+    WarningSize,
+}
+impl From<String> for PictureError {
+    fn from(error: String) -> Self {
+        Self::Data(error)
+    }
+}
+impl From<&str> for PictureError {
+    fn from(error: &str) -> Self {
+        Self::Data(error.to_owned())
+    }
+}
+
+// Images and feature queries share the same cell order, access scope,
+// protected warnings and policy for disk-backed S-57 reads.
+fn visit_layer(
+    holdings: &Holdings,
+    grant: &Grant,
+    name: &str,
+    view: ([f64; 4], f64),
+    allow_disk: bool,
+    warnings: &mut Vec<String>,
+    mut visit: impl FnMut(&crate::chart::Cell) -> Result<(), String>,
+) -> Result<(), String> {
+    let (bbox, scale) = view;
+    if name != ogc::TEST {
+        return holdings
+            .plain(name)?
+            .visit_with_cache(allow_disk, bbox, scale, visit);
+    }
+    let test = holdings.test.as_ref().ok_or("unavailable test exchange")?;
+    let mut cells = Vec::new();
+    for id in &grant.cells {
+        if test.bounds(id).is_some_and(|b| intersects(bbox, b)) {
+            cells.push(test.decode(id)?);
+            for text in test.warnings(id) {
+                if !warnings.contains(&text) {
+                    warnings.push(text);
+                }
+            }
+        }
+    }
+    cells.sort_by(|a, b| {
+        b.meta
+            .scale
+            .cmp(&a.meta.scale)
+            .then_with(|| a.meta.id.cmp(&b.meta.id))
+    });
+    for cell in &cells {
+        visit(cell)?;
+    }
+    Ok(())
+}
+
+fn identify(
+    holdings: &Holdings,
+    grant: &Grant,
+    map: &Map,
+    tile: Option<ogc::Tile>,
+    query: &ogc::info::Request,
+    allow_disk: bool,
+) -> Result<Vec<u8>, PictureError> {
+    // Public tiles are crops of a larger image. Use that image for scale
+    // selection, including at tile boundaries and at high latitudes.
+    let (view, dx, dy) = match tile.filter(|_| allow_disk) {
+        Some(t) => t.metatile(map),
+        None => (map.clone(), 0, 0),
+    };
+    let mut warnings = Vec::new();
+    let mut hits = Vec::new();
+    let mut location = [0.; 2];
+    for name in &query.layers {
+        let mut pick = render::identify::Pick::new(
+            &view,
+            query.i + dx,
+            query.j + dy,
+            query.buffer,
+            query.count,
+        )?;
+        location = pick.location;
+        let [x, y] = location;
+        // Query the catalogue at the pixel instead of loading every cell
+        // in a potentially large WMS viewport.
+        visit_layer(
+            holdings,
+            grant,
+            name,
+            ([x, y, x, y], view.scale()),
+            allow_disk,
+            &mut warnings,
+            |cell| {
+                pick.visit(name, cell);
+                Ok(())
+            },
+        )?;
+        hits.extend(pick.hits);
+    }
+    Ok(ogc::info::encode(query.format, location, &hits, &warnings))
+}
+
+fn picture(
+    holdings: &Holdings,
+    grant: &Grant,
+    map: &Map,
+    layers: &[(String, Palette)],
+    viewport_warnings: Option<&mut Vec<String>>,
+) -> Result<Pixmap, PictureError> {
+    let allow_disk = layers.iter().all(|(name, _)| name != ogc::TEST);
+    let bbox = map.geographic_bounds();
+    // Send each warning either to the viewport or to the raster.
+    let mut embedded = Vec::new();
+    let warnings = viewport_warnings.unwrap_or(&mut embedded);
+    let mut canvas = render::Canvas::new(map)?;
+    for (name, palette) in layers {
+        let mut view = map.clone();
+        view.palette = *palette;
+        visit_layer(
+            holdings,
+            grant,
+            name,
+            (bbox, map.scale()),
+            allow_disk,
+            warnings,
+            |cell| canvas.draw(&view, cell),
+        )?;
+    }
+    canvas
+        .finish(&embedded)
+        .map_err(|_| PictureError::WarningSize)
+}
+
+fn read_policy(options: &Options) -> Result<Option<Arc<Policy>>, String> {
+    options
+        .access
+        .as_deref()
+        .map(|p| Policy::read(p).map(Arc::new))
+        .transpose()
+}
+
+fn reload(rt: &Runtime, options: &Options) -> Result<(), String> {
+    let previous = rt.current();
+    let policy = match read_policy(options) {
+        Ok(p) => p,
+        Err(e) => {
+            rt.install(Snapshot {
+                holdings: previous.holdings.clone(),
+                policy: None,
+                locked: true,
+                protected_ready: false,
+            });
+            return Err(e);
+        }
+    };
+    rt.install(Snapshot {
+        holdings: previous.holdings.clone(),
+        policy: policy.clone(),
+        locked: false,
+        protected_ready: false,
+    });
+    let holdings = Arc::new(Holdings::load(options, rt.storage.clone())?);
+    holdings.validate_policy(policy.as_deref())?;
+    rt.install(Snapshot {
+        holdings,
+        policy,
+        locked: false,
+        protected_ready: true,
+    });
+    Ok(())
+}
+
+pub async fn run() -> Result<(), String> {
+    let mut opts = Options::parse();
+    if let Some(path) = &opts.config {
+        let cfg = Config::read(path)?;
+        opts.listen = cfg.server.listen;
+        opts.public_url =
+            Some(Url::parse(&cfg.server.public_url).map_err(|e| format!("public_url: {e}"))?);
+        opts.cache_mib = cfg.cache.memory_mib;
+        opts.workers = cfg.server.workers;
+        opts.wmts = cfg.server.wmts;
+        opts.file = Some(cfg);
+        opts.storage = opts.file.as_ref().unwrap().cache.prepare(&opts.inputs())?;
+    }
+    let options = Arc::new(opts);
+    if options.file.is_none() && options.charts.is_none() && options.s63_test.is_none() {
+        return Err("supply --charts or --s63-test".into());
+    }
+    let storage = cache::Cache::open(&options.storage, &options.inputs())?;
+    let holdings = Arc::new(Holdings::load(&options, storage.clone())?);
+    if let Some(disk) = storage
+        .store(cache::Part::Index)
+        .or_else(|| storage.store(cache::Part::Tiles))
+        .or_else(|| storage.store(cache::Part::Cells))
+    {
+        eprintln!(
+            "S-57 disk cache: {} bytes used, limit {} MiB",
+            disk.usage(),
+            options.storage.disk_cache_mib
+        );
+    } else {
+        eprintln!("S-57 cache: RAM only");
+    }
+    let policy = read_policy(&options)?;
+    holdings.validate_policy(policy.as_deref())?;
+    let listener = tokio::net::TcpListener::bind(options.listen)
+        .await
+        .map_err(|e| e.to_string())?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let mut base = options
+        .public_url
+        .clone()
+        .unwrap_or(Url::parse(&format!("http://{addr}/")).map_err(|e| e.to_string())?);
+    if !matches!(base.scheme(), "http" | "https")
+        || base.query().is_some()
+        || base.fragment().is_some()
+        || !base.username().is_empty()
+        || base.password().is_some()
+    {
+        return Err(
+            "--public-url must be an http(s) base URL without credentials, query or fragment"
+                .into(),
+        );
+    }
+    if !base.path().ends_with('/') {
+        let path = format!("{}/", base.path());
+        base.set_path(&path);
+    }
+    let runtime = Arc::new(Runtime {
+        tile_slots: Arc::new(Semaphore::new(options.workers as usize * 8)),
+        groups: (!options.no_tile_sharing).then(crate::tiles::Groups::default),
+        storage,
+        live: RwLock::new(Arc::new(Snapshot {
+            holdings,
+            policy,
+            locked: false,
+            protected_ready: true,
+        })),
+        workers: Arc::new(Semaphore::new(options.workers as usize)),
+        seats: Mutex::default(),
+        base: base.into(),
+    });
+    let mut router = Router::new()
+        .route("/wms", get(wms))
+        .route("/healthz", get(health));
+    if options.wmts {
+        router = router.route("/wmts", get(wmts));
+    }
+    if options.file.is_some() {
+        router = web::routes(router, &runtime, &options)?;
+    }
+    #[cfg(unix)]
+    {
+        if options.storage.cache_stats {
+            let mut sig =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())
+                    .map_err(|e| e.to_string())?;
+            let rt = runtime.clone();
+            tokio::spawn(async move {
+                while sig.recv().await.is_some() {
+                    cache::report(&rt.storage)
+                }
+            });
+        }
+        let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
+            .map_err(|e| e.to_string())?;
+        let (rt, opts) = (runtime.clone(), options.clone());
+        tokio::spawn(async move {
+            while hup.recv().await.is_some() {
+                if opts.file.is_some() {
+                    eprintln!("Restart to apply file configuration changes");
+                    continue;
+                }
+                let (rt, opts) = (rt.clone(), opts.clone());
+                match tokio::task::spawn_blocking(move || reload(&rt, &opts)).await {
+                    Ok(Ok(())) => eprintln!("Chart catalogue reloaded"),
+                    Ok(Err(e)) => eprintln!("Reload failed: {e}"),
+                    Err(_) => eprintln!("Reload interrupted"),
+                }
+            }
+        });
+    }
+    // Linux ignores the default SIGTERM action for PID 1 in a container.
+    // Register before announcing readiness and let active requests finish.
+    #[cfg(unix)]
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let shutdown = async move {
+        tokio::select! {
+            _ = term.recv() => (),
+            _ = tokio::signal::ctrl_c() => (),
+        }
+    };
+    #[cfg(not(unix))]
+    let shutdown = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    eprintln!("Listening on {addr}");
+    axum::serve(listener, router.with_state(runtime))
+        .with_graceful_shutdown(shutdown)
+        .await
+        .map_err(|e| e.to_string())
+}

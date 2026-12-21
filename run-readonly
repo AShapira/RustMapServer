@@ -1,0 +1,17 @@
+#!/bin/sh
+# Run in a user cgroup with no swap and deny all filesystem writes before exec.
+set -eu
+directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+server=${ENC_SERVER_BIN:-${CARGO_TARGET_DIR:-$directory/target}/release/enc-server}
+test -x "$server" || { echo "Build enc-server --release or set ENC_SERVER_BIN." >&2; exit 1; }
+exec systemd-run --user --scope --quiet --property=MemorySwapMax=0 \
+    prlimit --core=0:0 -- setpriv --no-new-privs --landlock-access fs \
+    --landlock-rule path-beneath:execute,read-file,read-dir:/ -- \
+    sh -ec '
+        group=$(cut -d: -f3 /proc/self/cgroup)
+        test "$(cat "/sys/fs/cgroup$group/memory.swap.max")" = 0 || {
+            echo "Could not verify the no-swap memory limit." >&2
+            exit 1
+        }
+        exec "$@"
+    ' sh "$server" "$@"

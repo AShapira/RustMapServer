@@ -1,0 +1,42 @@
+image:
+  repository: artifactory.intra.example/docker-local/rustmapserver
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+imagePullSecrets:
+  - name: artifactory-pull
+
+ingress:
+  enabled: true
+  className: site-ingress
+  host: charts.intra.example
+  tlsSecretName: charts-tls
+
+# Optional PVC containing only the prepared IHO 5.1.zip at its root.
+s63Sample:
+  existingClaim: ""
+charts:
+  existingClaim: enc-data
+cache:
+  existingClaim: rustmap-cache
+
+config:
+  server:
+    listen: "0.0.0.0:8080"
+    public_url: "https://charts.intra.example"
+    wmts: true
+  cache:
+    enabled: true
+    directory: /cache/s57
+    disk_mib: 2048
+    min_free_mib: 256
+    memory_mib: 256
+  s63_sample:
+    enabled: false
+  sources:
+    local: null
+    noaa:
+      catalog: /charts/delivery-02/noaa/ENC_ROOT/CATALOG.031
+    mediterranean:
+      directory: /charts/delivery-02/mediterranean
+    harbor:
+      cell: /charts/delivery-02/harbor/US5NY1BH.000

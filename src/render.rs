@@ -1,0 +1,597 @@
+//! Raster chart portrayal. All symbols and fonts are bundled; requests only allocate RAM.
+mod catalogue;
+mod conditional;
+mod geometry;
+pub mod identify;
+mod labels;
+#[cfg(test)]
+mod reference_tests;
+mod topology;
+use topology::{Subset, Topology};
+
+use crate::chart::{Cell, Feature, Geometry};
+use catalogue::{Catalogue, Command, Symbols};
+use geometry::{Pixel, Projection, Shape};
+use labels::Label;
+use std::collections::HashSet;
+#[cfg(test)]
+use std::sync::Arc;
+use tiny_skia::*;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Crs {
+    Geographic,
+    Mercator,
+}
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Palette {
+    Day,
+    Dusk,
+    Night,
+}
+#[derive(Clone, Debug)]
+pub struct Map {
+    pub bbox: [f64; 4],
+    pub width: u32,
+    pub height: u32,
+    pub crs: Crs,
+    pub palette: Palette,
+    pub background: Option<[u8; 3]>,
+}
+
+fn number(f: &Feature, key: &str) -> Option<f64> {
+    f.attributes
+        .get(key)?
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+}
+fn safety_contour(f: &Feature, selected: Option<f64>) -> bool {
+    if !matches!(f.geometry, Geometry::Line(_)) {
+        return false;
+    }
+    let low = match f.class.as_str() {
+        "DEPCNT" => number(f, "VALDCO"),
+        "DEPARE" => number(f, "DRVAL1"),
+        _ => None,
+    };
+    low.is_some_and(|depth| {
+        (depth - 5.).abs() < 1e-4
+            || selected.is_some_and(|s| (depth - s).abs() < 1e-4)
+            || (f.class == "DEPARE"
+                && depth <= 5.
+                && number(f, "DRVAL2").is_some_and(|high| high >= 5.))
+    })
+}
+fn codes(f: &Feature, key: &str, choices: &[u8]) -> bool {
+    f.attributes.get(key).is_some_and(|v| {
+        v.split(',')
+            .filter_map(|x| x.trim().parse::<u8>().ok())
+            .any(|n| choices.contains(&n))
+    })
+}
+fn position_key(p: [f64; 3]) -> (i64, i64) {
+    ((p[0] * 1e7).round() as i64, (p[1] * 1e7).round() as i64)
+}
+
+struct Painter<'a> {
+    canvas: Pixmap,
+    symbols: &'a Symbols,
+    labels: Vec<Label>,
+    contour: Option<f64>,
+    buoy_positions: HashSet<(i64, i64)>,
+    pattern_origin: [f64; 2],
+    strokes: Subset,
+    quapos: u8,
+}
+
+impl Painter<'_> {
+    fn fill(&mut self, shape: &Shape, token: &str) {
+        if !shape.polygon {
+            return;
+        }
+        if let Some(path) = &shape.path {
+            let mut paint = Paint::default();
+            paint.set_color(self.symbols.color(token));
+            self.canvas
+                .fill_path(path, &paint, FillRule::EvenOdd, Transform::identity(), None);
+        }
+    }
+    fn stroke(&mut self, path: &Path, token: &str, width: f32, style: &str) {
+        let dash = match style {
+            "DASH" => StrokeDash::new(vec![6., 4.], 0.),
+            "DOTT" => StrokeDash::new(vec![1., 3.], 0.),
+            _ => None,
+        };
+        let stroke = Stroke {
+            width,
+            dash,
+            ..Stroke::default()
+        };
+        let mut paint = Paint::default();
+        paint.set_color(self.symbols.color(token));
+        self.canvas
+            .stroke_path(path, &paint, &stroke, Transform::identity(), None);
+    }
+    fn line(&mut self, shape: &Shape, token: &str, width: f32, style: &str) {
+        if let (_, Some(path), _) = shape.strokes(self.strokes) {
+            self.stroke(path, token, (width * 0.6).max(0.6), style)
+        }
+    }
+    fn pattern(&mut self, shape: &Shape, name: &str) {
+        if let (Some(path), Some(tile)) = (
+            &shape.path,
+            self.symbols.tiles.get(&format!("pattern_{name}")),
+        ) {
+            let tx = self.pattern_origin[0].rem_euclid(tile.width() as f64) as f32;
+            let ty = self.pattern_origin[1].rem_euclid(tile.height() as f64) as f32;
+            let paint = Paint {
+                shader: Pattern::new(
+                    tile.as_ref(),
+                    SpreadMode::Repeat,
+                    FilterQuality::Nearest,
+                    1.,
+                    Transform::from_translate(tx, ty),
+                ),
+                ..Paint::default()
+            };
+            self.canvas
+                .fill_path(path, &paint, FillRule::EvenOdd, Transform::identity(), None);
+        }
+    }
+    fn symbol(&mut self, name: &str, p: Pixel, rotation: f32) {
+        let Some(sprite) = self
+            .symbols
+            .glyphs
+            .get(name)
+            .or_else(|| self.symbols.glyphs.get("QUESMRK1"))
+        else {
+            return;
+        };
+        let paint = PixmapPaint {
+            quality: FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        let transform = Transform::from_rotate_at(rotation, p[0], p[1]);
+        self.canvas.draw_pixmap(
+            p[0].round() as i32 - sprite.pivot.0,
+            p[1].round() as i32 - sprite.pivot.1,
+            sprite.image.as_ref(),
+            &paint,
+            transform,
+            None,
+        );
+    }
+    fn complex_line(&mut self, shape: &Shape, name: &str) {
+        let Some(tile) = self.symbols.tiles.get(&format!("line_{name}")) else {
+            return self.line(shape, "CHMGD", 1., "DASH");
+        };
+        let spacing = tile.width().max(1) as f32;
+        let (parts, _, closed) = shape.strokes(self.strokes);
+        for part in parts {
+            let mut next = spacing * 0.5;
+            for (a, b) in part
+                .iter()
+                .zip(part.iter().skip(1).chain(part.first().filter(|_| closed)))
+            {
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len = dx.hypot(dy);
+                while next < len {
+                    let x = a[0] + dx * (next / len);
+                    let y = a[1] + dy * (next / len);
+                    self.canvas.draw_pixmap(
+                        (x - spacing * 0.5).round() as i32,
+                        (y - tile.height() as f32 * 0.5).round() as i32,
+                        tile.as_ref(),
+                        &PixmapPaint {
+                            quality: FilterQuality::Bilinear,
+                            ..Default::default()
+                        },
+                        Transform::from_rotate_at(dy.atan2(dx).to_degrees(), x, y),
+                        None,
+                    );
+                    next += spacing;
+                }
+                next -= len;
+            }
+        }
+    }
+    fn label(&mut self, text: String, p: Pixel, color: &str) {
+        if !text.is_empty() {
+            self.labels.push(Label {
+                text,
+                position: p,
+                align: [0., 1.],
+                color: self.symbols.color(color),
+                size: 16.,
+                bold: false,
+            });
+        }
+    }
+    fn lookup_text(&mut self, cmd: &Command, f: &Feature, p: Pixel) {
+        let args = &cmd.args;
+        let offset = if cmd.op == "TX" { 1 } else { 2 };
+        if args.len() < offset + 7 {
+            return;
+        }
+        let text = if cmd.op == "TE" {
+            f.attributes
+                .get(&args[1])
+                .and_then(|value| labels::format_label(&args[0], value))
+        } else if cmd.literal {
+            Some(args[0].clone())
+        } else {
+            f.attributes.get(&args[0]).cloned()
+        };
+        let Some(text) = text.filter(|s| !s.is_empty() && s.len() <= 512) else {
+            return;
+        };
+        let style = &args[offset + 3];
+        let body = style
+            .get(3..)
+            .and_then(|s| s.parse::<u8>().ok())
+            .unwrap_or(10);
+        let size = (10 + (body.min(20) / 5)) as f32 * 96. / 72.;
+        let align = [
+            match args[offset].rsplit('=').next() {
+                Some("1") => 0.5,
+                Some("2") => 1.,
+                _ => 0.,
+            },
+            match args[offset + 1].rsplit('=').next() {
+                Some("2") => 0.5,
+                Some("3") => 0.,
+                _ => 1.,
+            },
+        ];
+        let dx = args[offset + 4].parse::<f32>().unwrap_or(0.) * size * 0.6;
+        let dy = args[offset + 5].parse::<f32>().unwrap_or(0.) * size;
+        self.labels.push(Label {
+            text,
+            position: [p[0] + dx, p[1] + dy],
+            align,
+            size,
+            color: self.symbols.color(&args[offset + 6]),
+            bold: style.as_bytes().get(1).is_some_and(|b| *b > b'5'),
+        });
+    }
+    fn command(&mut self, cmd: &Command, f: &Feature, shape: &Shape) {
+        let args = &cmd.args;
+        let Some(first) = args.first() else { return };
+        match cmd.op.as_str() {
+            "AC" => self.fill(shape, first),
+            "AP" => self.pattern(shape, first),
+            "LC" => self.complex_line(shape, first),
+            "LS" if args.len() >= 3 => {
+                self.line(shape, &args[2], args[1].parse().unwrap_or(1.), first)
+            }
+            "SY" => {
+                let rotation = args
+                    .get(1)
+                    .and_then(|r| number(f, r).or_else(|| r.parse().ok()))
+                    .unwrap_or(0.) as f32;
+                self.symbol(first, shape.anchor, rotation);
+            }
+            "CS" => self.conditional(first, f, shape),
+            "TX" | "TE" => self.lookup_text(cmd, f, shape.anchor),
+            _ => {}
+        }
+    }
+}
+
+fn selected_contour(cell: &Cell) -> Option<f64> {
+    cell.features
+        .iter()
+        .filter(|f| f.class == "DEPCNT")
+        .filter_map(|f| number(f, "VALDCO"))
+        .filter(|v| *v >= 5.)
+        .min_by(f64::total_cmp)
+}
+
+fn visible_rule<'a>(
+    catalogue: &'a Catalogue,
+    f: &Feature,
+    contour: Option<f64>,
+    scale: f64,
+) -> Option<(&'a catalogue::Rule, usize)> {
+    if f.class.starts_with("M_") {
+        return None;
+    }
+    let rule = catalogue.lookup(f)?;
+    let safety = safety_contour(f, contour);
+    if !rule.base && !safety && number(f, "SCAMIN").is_some_and(|limit| limit > 0. && scale > limit)
+    {
+        return None;
+    }
+    let priority = if safety {
+        8
+    } else if codes(f, "RESTRN", &[1, 2, 3, 4, 5, 6, 7, 8, 14])
+        && rule
+            .commands
+            .iter()
+            .any(|c| c.op == "CS" && c.args[0] == "RESARE02")
+    {
+        6
+    } else {
+        rule.priority
+    };
+    Some((rule, priority))
+}
+
+fn render_cell(
+    map: &Map,
+    cell: &Cell,
+    catalogue: &Catalogue,
+    output: &mut Pixmap,
+) -> Result<(), String> {
+    let [west, south, east, north] = cell.meta.bbox;
+    let east = if east < west { east + 360. } else { east };
+    let meridian = (west + east) * 0.5;
+    let [left, _, right, _] = map.geographic_bounds();
+    let nearest = (((left + right) * 0.5 - meridian) / 360.).round() * 360.;
+    let scale = map.scale();
+    let symbols = catalogue.symbols(map.palette);
+    for shift in [nearest - 360., nearest, nearest + 360.] {
+        if west + shift > right || east + shift < left {
+            continue;
+        }
+        let Some((output_x, output_y, view)) =
+            map.cell_window([west + shift, south, east + shift, north])
+        else {
+            continue;
+        };
+        let map = &view;
+        let projection = Projection {
+            map,
+            meridian,
+            shift,
+        };
+        let mut mask = Mask::new(map.width, map.height).ok_or("Cannot allocate coverage mask")?;
+        for area in &cell.meta.coverage {
+            if let Some(path) = projection.coverage_path(area) {
+                mask.fill_path(&path, FillRule::EvenOdd, false, Transform::identity());
+            }
+        }
+        if !cell.meta.exclusions.is_empty() {
+            mask.invert();
+            for area in &cell.meta.exclusions {
+                if let Some(path) = projection.coverage_path(area) {
+                    mask.fill_path(&path, FillRule::EvenOdd, false, Transform::identity());
+                }
+            }
+            mask.invert();
+        }
+        if !mask.data().iter().any(|a| *a != 0) {
+            continue;
+        }
+        let mut canvas =
+            Pixmap::new(map.width, map.height).ok_or("Cannot allocate chart raster")?;
+        if cell.meta.usage != 99 {
+            canvas.fill(symbols.color("NODTA"))
+        }
+        let contour = selected_contour(cell);
+        let buoy_positions = cell
+            .features
+            .iter()
+            .filter(|f| {
+                f.class.starts_with("BOY") || matches!(f.class.as_str(), "LITFLT" | "LITVES")
+            })
+            .filter_map(|f| match f.geometry {
+                Geometry::Point(p) => Some(position_key(p)),
+                _ => None,
+            })
+            .collect();
+        let [w, s, e, n] = map.bbox;
+        let mut painter = Painter {
+            canvas,
+            symbols,
+            strokes: Subset::All,
+            quapos: 0,
+            labels: vec![],
+            contour,
+            buoy_positions,
+            pattern_origin: [
+                -w / (e - w) * map.width as f64,
+                n / (n - s) * map.height as f64,
+            ],
+        };
+        let mut topology = Topology::new(cell);
+        let mut passes: [Vec<_>; 10] = Default::default();
+        for f in &cell.features {
+            let Some((rule, priority)) = visible_rule(catalogue, f, contour, scale) else {
+                continue;
+            };
+            let links = topology::links(f, rule);
+            topology.register(&links, priority);
+            passes[priority].push((f, rule, links));
+        }
+        let mut drawn_edges = HashSet::new();
+        for (priority, pass) in passes.into_iter().enumerate() {
+            for (f, rule, links) in pass {
+                if let Some(mut shape) = projection.shape(&f.geometry) {
+                    painter.quapos = topology.point_quality(f);
+                    if !links.is_empty() {
+                        // GDAL may split one multipart feature. Its native pointers cover all parts.
+                        let id = f
+                            .attributes
+                            .get("RCID")
+                            .map(|id| (f.class.as_str(), id.as_str()));
+                        shape.native = if id.is_some_and(|id| !drawn_edges.insert(id)) {
+                            Some(Default::default())
+                        } else {
+                            topology.strokes(&links, priority, &projection)
+                        };
+                    }
+                    for command in &rule.commands {
+                        painter.command(command, f, &shape);
+                    }
+                }
+            }
+        }
+        labels::place_labels(&mut painter.canvas, painter.labels);
+        painter.canvas.apply_mask(&mask);
+        output.draw_pixmap(
+            output_x,
+            output_y,
+            painter.canvas.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+    }
+    Ok(())
+}
+
+/// One output surface per request. Draw cells coarse to fine, with overlays last.
+pub struct Canvas {
+    image: Pixmap,
+    catalogue: &'static Catalogue,
+}
+
+impl Canvas {
+    pub fn new(map: &Map) -> Result<Self, String> {
+        if map.width == 0 || map.height == 0 || !map.bbox.iter().all(|x| x.is_finite()) {
+            return Err("Invalid map extent or dimensions".into());
+        }
+        let [west, south, east, north] = map.bbox;
+        // Reject an extent below floating-point resolution before projecting input.
+        for scale in [
+            map.width as f64 / (east - west),
+            map.height as f64 / (north - south),
+        ] {
+            if !scale.is_finite() || scale <= 0. || scale > f64::MAX / 1e9 {
+                return Err("Map extent is too small to project".into());
+            }
+        }
+        let catalogue = Catalogue::get()?;
+        let mut image = Pixmap::new(map.width, map.height).ok_or("Cannot allocate map raster")?;
+        if let Some([r, g, b]) = map.background {
+            image.fill(Color::from_rgba8(r, g, b, 255));
+        }
+        Ok(Self { image, catalogue })
+    }
+    pub fn draw(&mut self, map: &Map, cell: &Cell) -> Result<(), String> {
+        render_cell(map, cell, self.catalogue, &mut self.image)
+    }
+    pub fn finish(mut self, warnings: &[String]) -> Result<Pixmap, String> {
+        labels::warnings(&mut self.image, warnings)?;
+        Ok(self.image)
+    }
+}
+
+#[cfg(test)]
+fn png(map: &Map, cells: &[Arc<Cell>], warnings: &[String]) -> Result<Vec<u8>, String> {
+    let mut canvas = Canvas::new(map)?;
+    for cell in cells {
+        canvas.draw(map, cell)?;
+    }
+    canvas
+        .finish(warnings)?
+        .encode_png()
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chart::{CellMeta, Polygon};
+    use std::collections::BTreeMap;
+
+    fn rectangle(w: f64, s: f64, e: f64, n: f64) -> Polygon {
+        vec![vec![[w, s], [e, s], [e, n], [w, n], [w, s]]]
+    }
+    fn cell(id: &str, bbox: [f64; 4], feature_class: &str) -> Cell {
+        let boundary = rectangle(bbox[0], bbox[1], bbox[2], bbox[3]);
+        Cell {
+            meta: CellMeta {
+                id: id.into(),
+                edition: 1,
+                update: 0,
+                scale: 10000,
+                usage: 4,
+                bbox,
+                coverage: vec![boundary.clone()],
+                exclusions: vec![],
+            },
+            features: vec![Feature {
+                class: feature_class.into(),
+                geometry: Geometry::Polygon(boundary),
+                attributes: BTreeMap::from([("DRVAL1".into(), "0".into())]),
+            }],
+        }
+    }
+    fn map(bbox: [f64; 4], palette: Palette) -> Map {
+        Map {
+            bbox,
+            width: 200,
+            height: 100,
+            crs: Crs::Geographic,
+            palette,
+            background: None,
+        }
+    }
+
+    #[test]
+    fn detailed_coverage_holes_show_the_coarse_cell_in_each_palette() {
+        for palette in [Palette::Day, Palette::Dusk, Palette::Night] {
+            let symbols = Catalogue::get().unwrap().symbols(palette);
+            let coarse = cell("COARSE", [1., 0., 9., 10.], "DEPARE");
+            let mut fine = cell("FINE", [4., 0., 9., 10.], "LNDARE");
+            fine.meta.exclusions.push(rectangle(6., 3., 8., 7.));
+            let image = Pixmap::decode_png(
+                &png(
+                    &map([0., 0., 10., 10.], palette),
+                    &[Arc::new(coarse), Arc::new(fine)],
+                    &[],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(image.pixel(4, 50).unwrap().alpha(), 0);
+            let rgb = |token: &str| symbols.color(token).to_color_u8().premultiply();
+            assert_eq!(image.pixel(50, 50), Some(rgb("DEPVS")));
+            assert_eq!(image.pixel(100, 50), Some(rgb("LANDA")));
+            assert_eq!(image.pixel(135, 50), Some(rgb("DEPVS")));
+        }
+    }
+
+    #[test]
+    fn dateline_cell_draws_on_both_edges_of_global_map() {
+        let chart = cell("DATE", [175., -10., -175., 10.], "DEPARE");
+        let image = Pixmap::decode_png(
+            &png(
+                &map([-180., -20., 180., 20.], Palette::Day),
+                &[Arc::new(chart)],
+                &[],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(image.pixel(0, 50).unwrap().alpha(), 255);
+        assert_eq!(image.pixel(199, 50).unwrap().alpha(), 255);
+        assert_eq!(image.pixel(100, 50).unwrap().alpha(), 0);
+    }
+
+    #[test]
+    fn embedded_catalogue_preserves_attribute_specific_symbols_and_digit_pivots() {
+        let c = Catalogue::get().unwrap();
+        let f = Feature {
+            class: "BOYLAT".into(),
+            attributes: BTreeMap::from([
+                ("BOYSHP".into(), "1".into()),
+                ("COLOUR".into(), "3,4,3".into()),
+            ]),
+            geometry: Geometry::Point([0., 0., 0.]),
+        };
+        assert!(c
+            .lookup(&f)
+            .unwrap()
+            .commands
+            .iter()
+            .any(|i| i.op == "SY" && i.args[0] == "BOYLAT14"));
+        let s = c.symbols(Palette::Day);
+        assert_ne!(s.glyphs["SOUNDS12"].pivot, s.glyphs["SOUNDS52"].pivot);
+        assert!(s.tiles.contains_key("pattern_MARSHES1"));
+        assert!(s.tiles.contains_key("line_LOWACC21"));
+    }
+}

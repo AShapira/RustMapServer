@@ -1,0 +1,24 @@
+{
+  "cell": "US5NY1BH",
+  "center": [
+    -73.6875,
+    40.6125
+  ],
+  "ppm": 0.15,
+  "mercator_k0": 0.9996,
+  "width": 1278,
+  "height": 936,
+  "bbox3857": [
+    -8207116.682511218,
+    4952231.179527324,
+    -8198593.273147473,
+    4958473.676526124
+  ],
+  "reference_crop": [
+    1,
+    0,
+    1279,
+    936
+  ],
+  "wms_url": "http://127.0.0.1:18080/geoserver/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&LAYERS=reference%3Achart_dusk&SRS=EPSG%3A3857&BBOX=-8207116.682511218%2C4952231.179527324%2C-8198593.273147473%2C4958473.676526124&WIDTH=1278&HEIGHT=936&FORMAT=image%2Fpng&SCALEMETHOD=Accurate"
+}

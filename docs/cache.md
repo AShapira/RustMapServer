@@ -1,0 +1,85 @@
+# S-57 disk cache
+
+The Linux server can reuse S-57 data across restarts. In [YAML mode](deployment.md), disk caching defaults to enabled. Mount a private volume at `/cache`. The server creates `/cache/s57` and uses `cache.disk_mib` (2048), `cache.min_free_mib` (256) and a separate `cache.memory_mib` (256). The CLI flags below apply to legacy mode, which defaults to memory only. Original charts remain read-only in either mode. No offline conversion or tile seeding is required.
+
+## Run locally
+
+Build the locked release as described in [the README](../README.md). Pick a new private directory on a local filesystem, outside chart, permit and ACL paths. The first command creates a fresh directory in your home folder. Record the path and reuse it on subsequent starts.
+
+```sh
+cache=$(mktemp -d "$HOME/enc-s57.XXXXXXXX")
+printf '%s\n' "$cache"
+./run-cached "$cache" --charts /charts/ENC_ROOT --wmts \
+  --disk-cache-mib 2048 --cache-min-free-mib 10240 --cache-stats
+```
+
+The launcher keeps swap and core dumps disabled and grants file writes only inside the supplied directory. It requires a systemd user session, Linux Landlock, util-linux with Landlock support and an accessible `/proc/self/fd`. The first argument is the cache path. When invoking the binary directly, pass `--cache-dir PATH` and provide equivalent isolation.
+
+Use a trusted private directory owned by the service account (mode 0700). One instance owns it at a time. The server marks an empty directory with `.rustmap-s57-v1`. It refuses to adopt a nonempty unmarked store. A second instance falls back to RAM. Never share this directory with untrusted writers or chart providers. Checksums detect damage, not malicious replacement.
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `--cache-dir` | absent | Enable the Linux disk store |
+| `--disk-cache-mib` | 2048 | Combined allowance for all disk entries and pending writes |
+| `--cache-min-free-mib` | 10240 | Leave this much space free when admitting a write |
+| `--cache-parts` | `index,cells,tiles` | Select a comma-separated subset of disk caches |
+| `--cache-mib` | 256 | Existing decoded S-57 memory budget, independent of disk |
+| `--workers` | 2 | Concurrent render slots. Disk tile hits do not use a render slot |
+| `--no-tile-sharing` | off | Disable sharing for overlapping public tile draws |
+| `--cache-stats` | off | Enable aggregate JSON counters on stderr via SIGUSR1 |
+
+With stats enabled, send `kill -USR1 PID` to the server process. Only use this signal with the option enabled. Counters are per process, including across reloads. `INDEX_HITS` counts reused chains, including cancellations. `IMPORTS` counts metadata reads via GDAL. `CELL_HITS`, `DECODES`, `RAM_HITS` and `EVICT_RAM` describe cell reuse. `JOINED` counts requests sharing a draw, `DRAWS` counts public WMTS renders and `TILE_HITS` counts disk PNG hits. Check `SKIPS`, `CORRUPT`, `WRITE_ERRORS`, `disk_bytes` and `PEAK_DISK` for storage pressure.
+
+## Container deployment with CLI options
+
+Use a fresh local host directory and an existing read-only chart directory. This example maps the current rootless Podman user to the image's UID and GID 65532 without changing host ownership. The container root stays read-only. Mount only the cache read-write.
+
+```sh
+cache=$(mktemp -d "$HOME/enc-s57.XXXXXXXX")
+chartDir=$(realpath /charts/ENC_ROOT)
+podman build -f Containerfile -t localhost/enc-server:cache .
+podman run --rm --name enc-cached --read-only --read-only-tmpfs=false \
+  --userns=keep-id:uid=65532,gid=65532 --user 65532:65532 \
+  --cap-drop=all --security-opt=no-new-privileges --ulimit core=0:0 \
+  --memory=2g --memory-swap=2g -p 127.0.0.1:8080:8080 \
+  -v "$chartDir:/charts:ro" -v "$cache:/cache:rw" localhost/enc-server:cache \
+  --listen 0.0.0.0:8080 --public-url http://127.0.0.1:8080 \
+  --charts /charts --wmts --cache-dir /cache --disk-cache-mib 2048
+```
+
+On SELinux hosts use storage already labeled for the container or arrange appropriate access to the dedicated directories. Check the filesystem free-space reserve inside the container. To roll back, remove the cache options and writable mount or use `./run-readonly`. The source exchange needs no changes.
+
+## What happens during use
+
+- **Index.** The server still enumerates the delivery and reads each numbered member in order. Matching SHA-256 chain digests and import versions allow reuse of validated coverage, exclusions, scale, edition and update metadata or a cancellation. File handles and the spatial tree are rebuilt. An unchanged restart still costs source I/O.
+- **Cells.** On a RAM miss, verify the source against the live catalogue. Reuse ordered features, numerical coordinates including sounding depths, attributes and completed edges. Recalculate the RAM charge. A miss falls back to GDAL. WMS always draws a fresh viewport.
+- **Tiles.** Concurrent public requests can share one 640 × 640 draw for an aligned 2 × 2 tile group above zoom zero. Each requested 256 × 256 PNG has its own key. Only requested tiles are saved. Zoom zero uses one tile. In-flight work is bounded and shared across authorized callers only.
+- **Protected layers.** Pure S-63 and mixed requests bypass persistent caches. They retain seat checks, grants and warning banners. Shared import and rendering code never writes chart data. Every request checks authorization before lookup. Client and proxy response caching stays disabled.
+- **Updates.** Restart file-mode deployments to pick up new source paths. In CLI mode supply immutable versioned directories or ZIPs and send SIGHUP after switching deliveries. Changed cells get fresh keys. The complete catalogue fingerprint and portrayal revision invalidate tiles, including neighbors affected by labels or coverage changes. A late write remains tied to its original generation. Preserve the current source until outstanding requests finish. A bad update keeps the previous public catalogue. Existing access and S-63 suspension rules still apply.
+- **Storage.** Files are disposable versioned binary records with bounded lengths and checksums. Successful writes publish by same-directory rename. One writer accounts for temporary space and evicts least recently used entries, preferring cells and tiles over index records. Recency is process-local. Oversized records, low space, corruption or failed writes fall back to verified inputs. Invalid source data still fails validation. The disk budget cannot make a single cell fit an undersized RAM budget.
+
+## Repeat the experiment
+
+See the [measured results](../evidence/noaa-cache/README.md). Use a dedicated scratch directory, Python 3 with Pillow, and the retained 14 November 2026 NOAA snapshot with 7,280 base files. The fixture expects 7,114 active cells and US5NY1AI edition 5, update 1. A different snapshot requires reviewing the fixture counts and changed map first.
+
+```sh
+cargo build --release --locked
+work=$(mktemp -d)
+root=/fixtures/noaa/ENC_ROOT
+python3 tests/bench.py prepare --work "$work" --charts "$root"
+python3 tests/bench.py all --work "$work" --charts "$root"
+python3 tests/score_cache.py "$work/final" --csv "$work/pairs.csv"
+```
+
+`prepare` copies numbered inputs into scratch storage with one update withheld. The driver switches a private symlink for reloads. Do not modify the original delivery. Each arm uses an ephemeral loopback server. Each trial gets a separate store with its own 2 GiB limit. Allow space for the source copy, the retained trial stores and the 10 GiB reserve. Use a new work directory for a rerun. The driver retains evidence and scratch files so you can inspect them.
+
+For individual runs replace `all` with `index`, `cells`, `tiles` or `combined`. Select one independent pair with `--pair 1` through `--pair 5`. Use `original --server /path/to/uncached/enc-server` for the pre-change control. Run each pair on the same CPU set, keeping concurrent pairs on separate physical cores. Restarting a process does not flush the OS file cache.
+
+For supplementary four-client tests, keep a copy of the original executable. After preparing the same work directory run both commands below. The first checks reload under traffic and deliberate worker overload. The second compares five alternating rounds after the same New York view is resident in RAM. Both write results in the work directory under `final`. Run the scorer again to include them.
+
+```sh
+python3 tests/cache_load.py --work "$work" --original /path/to/uncached/enc-server
+python3 tests/cache_load.py --work "$work" --original /path/to/uncached/enc-server --warm
+```
+
+For hardened HTTP checks add `--cached` to the README live test. The harness creates a temporary private store and grants the child write access there only. Repeat without `--cached` for strict mode.

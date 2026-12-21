@@ -1,0 +1,110 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S-57 and S-63 charts · RustMapServer</title><link rel="icon" href="data:,">
+<link rel="stylesheet" href="/objects.css"><style>
+*{box-sizing:border-box}body{background:#101f2b;color:#f4f8fa;font:15px system-ui;margin:0}
+header,nav,footer,section{display:flex;align-items:center;gap:12px}header,footer,nav{justify-content:space-between}
+header{padding:15px 22px;border-bottom:1px solid #384856}strong{font-size:19px;letter-spacing:-.4px}
+small,footer{color:#b0c4d0;font-size:13px}select,button{background:#203747;border:1px solid #466070;color:white;font:inherit;border-radius:6px;padding:6px 10px;cursor:pointer}button:hover{background:#34556a}
+main{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:0 18px}article{min-width:0}nav{padding:16px 0}b{display:block;font-size:17px;margin-bottom:3px}
+figure{position:relative;height:calc(100dvh - 197px);min-height:340px;border-radius:7px;overflow:hidden;background:#273b47;margin:0}
+img{width:100%;height:100%;cursor:grab;touch-action:none;display:block}img:active{cursor:grabbing}
+aside{position:absolute;top:14px;right:14px;display:grid;gap:4px}aside button{font-size:22px;line-height:22px;width:36px;padding:6px}
+output{position:absolute;bottom:20%;left:50%;transform:translateX(-50%);background:#102432;color:white;border-radius:6px;padding:8px}output:empty{display:none}
+footer{padding:12px 18px}i{display:inline-block;background:#4dd3b1;border-radius:50%;width:8px;height:8px;margin-right:6px}article:fullscreen{background:#101f2b;padding:0 12px}article:fullscreen figure{height:calc(100dvh - 90px)}
+@media(max-width:850px){main{grid-template-columns:1fr}figure{height:50dvh}header small{display:none}footer{flex-wrap:wrap}}
+img{cursor:crosshair}nav a{color:#8ee4d7;text-decoration:none;font-weight:600}nav a:hover{text-decoration:underline}
+#pin{z-index:2}
+#pick{position:fixed;top:148px;left:36px;max-height:calc(100dvh - 245px)}
+#pick.right{right:36px}
+article:fullscreen #pick{position:absolute;top:90px;max-height:calc(100dvh - 185px)}
+#pick button{padding:0}
+@media(max-width:850px){#pick,#pick.right{top:75px;left:16px;bottom:auto;max-height:45vh}#pick.below{bottom:18px;top:auto}nav{gap:4px}nav section{gap:6px}nav button{padding:5px}}
+</style><script src="/objects.js"></script>
+<header><section><strong>RustMapServer</strong><small>Electronic navigational charts</small></section><label>Palette &nbsp;<select><option value="day">Day</option><option value="dusk">Dusk</option><option value="night">Night</option></select></label></header>
+<main></main><div id="pin" hidden></div>
+<div id="pick" hidden aria-label="Chart object information">
+<div id="pickhead"><strong>Object details</strong><span id="source"></span><button id="dismiss" aria-label="Close details" title="Close (Esc)">&times;</button></div>
+<div id="results" aria-live="polite"></div>
+</div>
+
+<footer><span id="status">Connecting to WMS…</span><span>Click an object for details · Drag to pan · For demonstration only</span></footer>
+<script>
+const palette=document.querySelector('select'), statusLine=document.querySelector('#status')
+const states=['Loading','Loading']
+const $=id=>document.getElementById(id)
+const dictionary=fetch('/metadata').then(r=>r.json()).catch(()=>({}))
+let serial=0
+function hideDetails(){
+ serial++;$('pin').hidden=true;$('pick').hidden=true;$('results').replaceChildren()
+}
+$('dismiss').onclick=hideDetails
+document.addEventListener('keydown',e=>{if(e.key==='Escape')hideDetails()})
+document.addEventListener('fullscreenchange',hideDetails)
+async function identify(img,event,layer){
+ const rect=img.getBoundingClientRect()
+ const x=event.clientX-rect.left, y=event.clientY-rect.top
+ if(x<0||x>=rect.width||y<0||y>=rect.height)return
+ const req=new URL(img.currentSrc)
+ req.searchParams.set('i',Math.floor(x*img.naturalWidth/rect.width))
+ req.searchParams.set('j',Math.floor(y*img.naturalHeight/rect.height))
+ const current=++serial
+ const pin=$('pin'),pick=$('pick')
+ img.parentElement.append(pin)
+ pin.style.left=x+'px';pin.style.top=y+'px';pin.hidden=false
+ const root=document.fullscreenElement||document.body
+ root.append(pick)
+ pick.classList.toggle('right',event.clientX<innerWidth/2)
+ pick.classList.toggle('below',event.clientY<innerHeight/2)
+ pick.hidden=false
+ $('source').textContent=layer.toUpperCase().replace('S','S-')+' \u00b7 WMS'
+ $('results').textContent='Reading chart objects\u2026'
+ try{
+  const response=await fetch(req,{cache:'no-store'})
+  if(!response.ok)throw Error('query')
+  const data=await response.json(),meta=await dictionary
+  if(serial===current)present(data,meta)
+ }catch{if(serial===current)$('results').textContent='Could not read this object. Click again to retry.'}
+}
+function chart(index,layer,title,subtitle,lon,lat,span){
+ const panel=document.createElement('article')
+ panel.innerHTML='<nav><div><b>'+title+'</b><small>'+subtitle+'</small></div><section><button>Reset</button><button title="Full screen" aria-label="Full screen">⛶</button></section></nav><figure><img draggable="false" alt="'+title+'"><aside><button title="Zoom in">+</button><button title="Zoom out">−</button></aside><output></output></figure>'
+ document.querySelector('main').append(panel)
+ if(layer==='s63'){
+  const a=document.createElement('a');a.href='/iho';a.textContent='Explore';a.title='Open both IHO test cells in WMS or WMTS'
+  panel.querySelector('section').prepend(a)
+ }
+ const img=panel.querySelector('img'), msg=panel.querySelector('output'), [reset,full,plus,minus]=panel.querySelectorAll('button')
+ let x,y,zoom,scale,timer,start
+ function state(s){states[index]=s;msg.textContent=s==='Error'?'Map unavailable · Try Reset':''
+ statusLine.innerHTML=states.includes('Error')?'Map request failed':states.includes('Loading')?'Rendering charts…':'<i></i>Live WMS · 2 charts'}
+ function draw(){
+ hideDetails();clearTimeout(timer);state('Loading')
+ timer=setTimeout(()=>{
+ const w=Math.max(620,Math.min(2450,img.clientWidth)),h=Math.max(300,Math.min(1950,Math.round(w*img.clientHeight/img.clientWidth)))
+ scale=span/zoom/Math.min(img.clientWidth,img.clientHeight)
+ const dx=scale*img.clientWidth/2,dy=dx*h/w
+ img.src='/'+layer+'?'+new URLSearchParams({style:palette.value,bbox:[x-dx,y-dy,x+dx,y+dy].join(','),w,h})
+ },80)}
+ img.onload=()=>state('Ready');img.onerror=()=>state('Error')
+ reset.onclick=()=>{x=lon*20037508.34/180;y=6378137*Math.asinh(Math.tan(lat*Math.PI/180));zoom=1;draw()}
+ function change(k){zoom=Math.min(16,Math.max(.25,zoom*k));draw()}
+ plus.onclick=()=>change(1.5);minus.onclick=()=>change(1/1.5)
+ full.onclick=()=>document.fullscreenElement?document.exitFullscreen():panel.requestFullscreen()
+ img.onwheel=e=>{e.preventDefault();change(e.deltaY<0?1.25:.8)}
+ img.onpointerdown=e=>{start=[e.clientX,e.clientY];img.setPointerCapture(e.pointerId)}
+ img.onpointercancel=()=>{start=null}
+ img.onpointerup=e=>{
+  if(!start)return
+  const dx=e.clientX-start[0],dy=e.clientY-start[1]
+  start=null
+  if(Math.hypot(dx,dy)<5){
+   if(states[index]==='Ready'&&img.complete)identify(img,e,layer)
+   return
+  }
+  x-=dx*scale;y+=dy*scale;draw()
+ }
+ palette.addEventListener('change',draw);new ResizeObserver(draw).observe(img);reset.click()
+}
+chart(0,'s57','S-57 · Long Island, New York','NOAA  /  US5NY1BH',-73.6875,40.6125,4450)
+chart(1,'s63','S-63 · Norway','IHO test 5.1  /  NO5F1615',7.781,63.0975,4550)
+</script></html>

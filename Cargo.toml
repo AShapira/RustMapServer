@@ -1,0 +1,37 @@
+[package]
+name = "enc-server"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+repository = "https://github.com/AShapira/RustMapServer"
+description = "In-memory electronic navigational chart WMS"
+
+[dependencies]
+ab_glyph = "0.2"
+axum = "0.8"
+blowfish = { version = "0.9", features = ["zeroize"] }
+clap = { version = "4", features = ["derive"] }
+chrono = "0.4"
+crc32fast = "1"
+dejavu = "2.37"
+dsa = "0.6"
+form_urlencoded = "1"
+gdal = "0.19"
+gdal-sys = "0.12"
+roxmltree = "0.20"
+rstar = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+subtle = "2"
+tiny-skia = "0.11"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+url = "2"
+zeroize = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+serde_yaml_ng = "0.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

@@ -1,0 +1,98 @@
+{
+  "snapshot": {
+    "numbered_bases": 7280,
+    "chain_hash": "136d6481fcbf5f288b2dc62b711fb78dc33aa25b1b983895d1430a4929fe047a",
+    "areas": [
+      [
+        -74.0,
+        40.67
+      ],
+      [
+        -122.435,
+        37.81
+      ],
+      [
+        -122.35,
+        47.6
+      ],
+      [
+        -71.045,
+        42.35
+      ],
+      [
+        -76.305,
+        36.91
+      ],
+      [
+        -80.135,
+        25.77
+      ],
+      [
+        -118.265,
+        33.745
+      ],
+      [
+        -76.575,
+        39.26
+      ],
+      [
+        -117.19,
+        32.7
+      ],
+      [
+        -90.055,
+        29.945
+      ],
+      [
+        -122.68,
+        45.55
+      ],
+      [
+        -74.075,
+        40.645
+      ]
+    ],
+    "updated_cell": "US5NY1AI",
+    "root_archive_sha256": "1d61c657968ac6c338cc243309d2f8ccc32776ea3c971f957f333de3796e1c40",
+    "active": 7114,
+    "cancelled": 166
+  },
+  "rust": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "gdal": "3.11.5",
+  "kernel": "6.18.33.1-microsoft-standard-WSL2",
+  "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
+  "original_binary": "4b5556ca037ed4b717a302b29b3721ad445921971ee62735d462fad06c8d07c8",
+  "trial_binary": "0b2aeb08f790c7813ad2d917905bc2a59b0dac41f66b9e2776ea3af5dbd869ac",
+  "bench": "tests/bench.py",
+  "ram_mib": 256,
+  "quota_mib": 2048,
+  "free_reserve_mib": 10240,
+  "source_hashes": {
+    "Cargo.toml": "cb2b8a2b7f8f8cd2a93b699bef2a443b7c317e2a8e8d773db1301be1bc3b4a64",
+    "Cargo.lock": "8eac1902f551deb72b74e28e22154fa739ea979e1f5c3939e98a0b003b203993",
+    "src/access.rs": "096a1c77e295eec714326f2f692a6da592f550b47663e94136ae1af0958a44d0",
+    "src/cache/mod.rs": "207c72ddb332ba6af7b42b5f64b97dc605ceb0a47e0b62a1a8fe9080946e16e3",
+    "src/cache/store.rs": "8c9a50218cddd9075575118cedaeb09ce12a6e38fb46ca0b3a2c034ee68c0847",
+    "src/cache/tests.rs": "b517f59c4768525fcca51fac29819c871fc612f5190de862a07f7870f041bbd2",
+    "src/chart/decoder.rs": "63bb9ee81080978b96b52ef4936dbce0a519802825ee131e7149b621d881479f",
+    "src/chart/records.rs": "02c8b4514de11c2079b79211854ffa1a69a23569b4b0bac933430d20256bef5d",
+    "src/chart/source.rs": "295c2d67c7bca50e4314dd43fc9b2451a67966d6e8a56b1c416274b69d00ca12",
+    "src/chart.rs": "5dd9e503e2bbdf277e7b440947fe42898a9f4ccdbeb95ac5a231554aa3860c2d",
+    "src/main.rs": "48605fe41c64726559ac51620e166881564b9332c85159ee46b98c245d206df5",
+    "src/ogc/capabilities.rs": "98a1ca3c96cf145774ac1c440c8360daf029def0000f49de7beeb2da2a0d7a2b",
+    "src/ogc.rs": "1d8173c4b8d1f2341802d46625ea12181c10ccb135b12d44ebeaaceeb0d4506c",
+    "src/protected/crypto.rs": "86a7deef6760cecd1fcf3fe94e15292042eb677b6403d728db3452381a927956",
+    "src/protected/exchange.rs": "cf23d9552982d356949cb8d3a63c3a2ac4e1041f73e02409fd522011099b37c9",
+    "src/protected/tests.rs": "b3f0b845e7ee4280ad9725fa2d9244db06b6ab4c0f88d7fa2b608a2090eb59e9",
+    "src/protected.rs": "17329a3a960a0e24ef1190518c3edbc3e473f3c7c3f13b102b8a89a6c7637d51",
+    "src/render/catalogue.rs": "6da29dd8de16760524d7ffd0bb3738eebdb01dc63fbe2231b45c9b1fd6701bb6",
+    "src/render/conditional.rs": "c9f1c2a6c920d4db7447279beb816f8ac6f41beac7c9ac5ef474e50a423bd53e",
+    "src/render/geometry.rs": "7ee62cb92ca39422b87856a73a4042a683d4253865cb7dd2ab1c2f81336d0981",
+    "src/render/labels.rs": "c676c2e4c1ae0454e785618b530649139b9956140b67569bb026bf684a4387ea",
+    "src/render/reference_tests.rs": "93b6034d70b8e2cb86b5043201feec3ae2574b94524219d64aca78c9a94dd5e2",
+    "src/render/topology.rs": "411995ed15b91e0fa0202b6f19f9fbee4ba77bd7d74c11cb1eff37e72a16673a",
+    "src/render.rs": "f3cc72da6e399986677f24b029918df6c0bdb27103225f035a4a8780dc9aa5d2",
+    "src/server.rs": "7cf6732f11932857060c37fec9ff5bdb138fe68d3cbc0bb59c6407bbb2727878",
+    "src/tiles.rs": "1ca25d29fc95fb534d685af90fa9c81cd248006cc4aa43de02983f57ee2935ff"
+  }
+}

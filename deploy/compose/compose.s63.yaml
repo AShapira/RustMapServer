@@ -1,0 +1,5 @@
+# Use only for IHO test 5.1. Also set s63_sample.enabled in config/config.yaml.
+services:
+  charts:
+    volumes:
+      - ./s63:/opt/rustmapserver/samples/s63:ro

@@ -1,0 +1,73 @@
+# Running RustMapServer in an air-gapped network
+
+The release image is `ghcr.io/ashapira/rustmapserver:0.1.0`. For a local build, run `podman build -f Containerfile -t localhost/rustmapserver:0.1.0 .` online. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
+
+Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. File mode is independent of the legacy CLI options.
+
+| Mount | Contents | Access |
+| --- | --- | --- |
+| /config | config.yaml or Helm ConfigMap | Read only |
+| /charts | Original S-57 deliveries | Read only, including traversal of parent directories |
+| /cache | Dedicated persistent storage for one server | Read/write by UID 65532 |
+| /opt/rustmapserver/samples/s63 | Optional test-only 5.1.zip | Read only |
+
+## Configure the charts
+
+The image default scans all of `/charts` as `local`, enables WMTS, advertises HTTP loopback on port 8080 and leaves the sample off. The deployment examples also leave the sample off. Change the public URL to the browser-facing address, including the external port if needed. It determines the links advertised to GIS clients. The examples serve the site at the host root.
+
+```yaml
+server:
+  listen: "0.0.0.0:8080"
+  public_url: "https://charts.intra.example:8443"
+  wmts: true
+sources:
+  noaa:
+    title: NOAA exchange set
+    catalog: /charts/delivery-02/noaa/ENC_ROOT/CATALOG.031
+  mediterranean:
+    directory: /charts/delivery-02/mediterranean
+  harbor:
+    cell: /charts/delivery-02/harbor/US5NY1BH.000
+cache:
+  enabled: true
+  directory: /cache/s57
+  disk_mib: 2048
+  min_free_mib: 256
+  memory_mib: 256
+s63_sample:
+  enabled: false
+```
+
+Remove any source you do not supply. Each key becomes a layer ID, with an optional display title. Use up to 96 ASCII letters, digits, dots, underscores or hyphens. The names `enc` and `enc_s63_test` are reserved. Each source takes exactly one path under `charts_root` (default `/charts`). Relative paths resolve from that root. Extract exchanges before mounting.
+
+* **catalog** reads the binary cell files listed in CATALOG.031. Preserve its relative paths and filename case. Unlisted files are ignored.
+* **directory** scans subdirectories for base cells and updates. Keep one delivery of a given cell per source. Put competing versions in separate sources.
+* **cell** reads a single eight-character .000 base with matching numbered updates alongside it. Other cells in the folder stay out of this layer.
+
+Missing paths, duplicate entries within a source, malformed inputs and incomplete update chains can prevent startup. Check the named source in the logs. The server validates chains independently and never joins updates from different sources. Each source retains its own versions. **All charts** (`enc`) chooses the highest valid edition, then the highest update. Identical copies appear once. A comparable cancellation suppresses stale copies. If the top versions disagree or a cancellation cannot be ranked, the combined layer omits that cell and reports it in the logs, directory and combined viewer. Resolve the source discrepancy and restart.
+
+## Cache
+
+The default disk limit is 2 GiB for the combined S-57 index, decoded cells and requested WMTS tiles. The cache evicts older entries to stay within the configured budget. The free-space reserve and memory budget are separate. Allow space for the reserve and filesystem overhead, for example a 4 GiB volume for this example. Use private local storage with file locking. Let the server create `s57` with mode 0700. Avoid shared writers. Check the home page and `/cache` for usage and the active limit. An empty JSON object indicates no active disk index. To run in memory, set `cache.enabled: false`. See [cache operation](cache.md).
+
+## Optional IHO test 5.1
+
+The image and source distribution contain no IHO test archive. Review the [test-use notice](../deploy/image/IHO-TEST-NOTICE.txt) before preparing a copy. On an authorized workstation, use Python 3 with a locally supplied Appendix 1 v1.5 ZIP. Omitting the second argument downloads that archive from the IHO and requires internet access.
+
+```sh
+python3 tools/sample.py 5.1.zip /fixtures/S-63_EN_Appendix_1_Test_Data_Set_v1.5.zip
+```
+
+The tool checks the source checksum and extracts the test subset. The expected SHA-256 for `5.1.zip` is `14329b5a82525c9cc17d42160a7be40278ac933bbf20ae0498961a1d7b381a56`. Mount its directory read-only at `/opt/rustmapserver/samples/s63` using the [Compose override](../deploy/compose/README.md#optional-iho-test-51) or [Helm claim](../deploy/helm/rustmapserver/README.md#optional-iho-test-51). Set `s63_sample.enabled: true` and recreate the workload. The server checks the exact mounted bytes before exposing `enc_s63_test` without a login. If the file is missing or changed, the server warns and continues serving valid S-57 sources. The normal deployment needs no sample or external authentication service.
+
+Keep the sample for application testing only. The two Norwegian cells show the expected expired test permit warning SSE 25. **Never use them for navigation.** See the [IHO test-use notice](../deploy/image/IHO-TEST-NOTICE.txt). Disable the sample after testing and follow the notice for retention of test copies. The switch cannot load purchased charts. The separate CLI protected importer still requires its access policy. Protected and mixed responses stay out of the S-57 disk cache. Disable response caching and disk buffering at the proxy, prevent swap and core dumps, and restrict site access to the intended audience.
+
+## Verify and update
+
+1. Wait for `/healthz` to return `ready`. Allow extra time on the first start. Check startup logs for each source and the cache.
+2. Open `/` from a browser without internet access. Verify layer counts and any warnings. Open WMS 1.1.1, WMS 1.3.0 and, if enabled, WMTS 1.0.0 GetCapabilities. Check the advertised public URL and names.
+3. Open `/viewer?layer=enc`. The selector uses loaded cells and scales, preferring an overview when available. Switch cells, compare WMS and WMTS and click objects for details. Check a named layer independently. For the sample, open `/viewer?layer=enc_s63_test` and verify both cells and the warnings.
+4. Repeat a tile request after restarting. Check that the existing cache is reused and the limit matches the file. The read-only endpoints `/layers` and `/cells/enc` report the published inventory.
+5. Stage future deliveries in a new directory alongside the active one. Keep the current files unchanged while serving. Update the paths and restart the container or upgrade the Helm release. File mode ignores SIGHUP. Check the inventory again. Roll back by restoring the previous config and delivery and restarting. A single instance has a brief outage during restart.
+
+See the [local verification record and site checklist](offline-checks.md) for the test images, fixtures and checks to repeat in the air-gapped environment.

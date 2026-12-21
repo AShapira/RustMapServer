@@ -1,0 +1,237 @@
+//! The file is a complete startup configuration, independent of legacy CLI flags.
+use crate::{cache, ogc};
+use serde::Deserialize;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub server: Server,
+    #[serde(default)]
+    pub cache: Cache,
+    #[serde(default)]
+    pub s63_sample: Sample,
+    #[serde(default, deserialize_with = "unique_sources")]
+    pub sources: BTreeMap<String, Input>,
+    #[serde(default = "default_root")]
+    pub charts_root: PathBuf,
+}
+// Serde's default map visitor silently overwrites duplicate layer IDs.
+fn unique_sources<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, Input>, D::Error> {
+    struct Sources;
+    impl<'de> serde::de::Visitor<'de> for Sources {
+        type Value = BTreeMap<String, Input>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a mapping of unique layer IDs to chart sources")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut sources = BTreeMap::new();
+            while let Some((id, source)) = map.next_entry::<String, Input>()? {
+                if sources.contains_key(&id) {
+                    return Err(serde::de::Error::custom(format!(
+                        "duplicate layer ID: {id}"
+                    )));
+                }
+                sources.insert(id, source);
+            }
+            Ok(sources)
+        }
+    }
+    d.deserialize_map(Sources)
+}
+fn default_root() -> PathBuf {
+    "/charts".into()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Server {
+    pub listen: std::net::SocketAddr,
+    pub public_url: String,
+    #[serde(default)]
+    pub wmts: bool,
+    #[serde(default = "workers")]
+    pub workers: u32,
+}
+fn workers() -> u32 {
+    2
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sample {
+    pub enabled: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    pub title: Option<String>,
+    pub catalog: Option<PathBuf>,
+    pub directory: Option<PathBuf>,
+    pub cell: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cache {
+    pub enabled: bool,
+    pub directory: PathBuf,
+    pub disk_mib: u32,
+    pub min_free_mib: u32,
+    pub memory_mib: u32,
+    pub stats: bool,
+}
+impl Default for Cache {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            directory: "/cache/s57".into(),
+            disk_mib: 2048,
+            min_free_mib: 256,
+            memory_mib: 256,
+            stats: false,
+        }
+    }
+}
+
+impl Cache {
+    pub fn prepare(&self, inputs: &[&Path]) -> Result<cache::Config, String> {
+        let mut cfg = cache::Config {
+            disk_cache_mib: self.disk_mib,
+            cache_min_free_mib: self.min_free_mib,
+            cache_stats: self.stats,
+            ..Default::default()
+        };
+        if !self.enabled {
+            return Ok(cfg);
+        }
+        let dir = &self.directory;
+        let parent = dir
+            .parent()
+            .ok_or("cache.directory needs a private parent volume")?;
+        let real = parent
+            .canonicalize()
+            .map_err(|e| format!("Mount the cache volume at {}: {e}", parent.display()))?;
+        if !dir.is_absolute() || real != parent || dir.file_name().is_none() {
+            return Err("Supply an absolute direct cache path".into());
+        }
+        for p in inputs {
+            let p = p.canonicalize().map_err(|e| e.to_string())?;
+            if dir.starts_with(&p) || p.starts_with(dir) {
+                return Err("Cache overlaps input".into());
+            }
+        }
+        #[cfg(unix)]
+        if !dir.exists() {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(dir)
+                .map_err(|e| format!("Cannot create private cache {}: {e}", dir.display()))?;
+        }
+        cfg.cache_dir = Some(dir.clone());
+        Ok(cfg)
+    }
+}
+impl Config {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut c: Self =
+            serde_yaml_ng::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !(1..=64).contains(&c.server.workers)
+            || !(1..=16384).contains(&c.cache.memory_mib)
+            || c.cache.disk_mib == 0
+        {
+            return Err(
+                "Invalid workers (1..64), memory_mib (1..16384) or disk_mib (must be positive)"
+                    .into(),
+            );
+        }
+        if c.sources.is_empty() {
+            if !c.s63_sample.enabled {
+                return Err("Configure at least one source or the test sample".into());
+            }
+            c.cache.enabled = false;
+            return Ok(c);
+        }
+        c.charts_root = c
+            .charts_root
+            .canonicalize()
+            .map_err(|e| format!("charts_root: {e}"))?;
+        if !c.charts_root.is_dir() {
+            return Err("charts_root must be a directory".into());
+        }
+        for (id, src) in &mut c.sources {
+            if id.is_empty()
+                || id == "."
+                || id == ".."
+                || id.len() > 96
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+                || [ogc::OPEN, ogc::TEST]
+                    .iter()
+                    .any(|x| id.eq_ignore_ascii_case(x))
+            {
+                return Err(format!("Invalid or reserved layer ID: {id}"));
+            }
+            if src
+                .title
+                .as_ref()
+                .is_some_and(|t| t.trim().is_empty() || t.chars().any(char::is_control))
+            {
+                return Err(format!("Invalid title for {id}"));
+            }
+            let mut paths = [&mut src.catalog, &mut src.directory, &mut src.cell]
+                .into_iter()
+                .flatten();
+            let p = paths
+                .next()
+                .ok_or_else(|| format!("{id}: missing source path"))?;
+            if paths.next().is_some() {
+                return Err(format!(
+                    "{id}: specify only one of catalog, directory or cell"
+                ));
+            }
+            *p = c
+                .charts_root
+                .join(&*p)
+                .canonicalize()
+                .map_err(|e| format!("{id} ({}): {e}", p.display()))?;
+            if !p.starts_with(&c.charts_root) {
+                return Err(format!("{id}: path outside charts_root"));
+            }
+        }
+        Ok(c)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn defaults_and_strict_keys() {
+        let base = "server: {listen: '127.0.0.1:8080', public_url: 'http://localhost'}\n";
+        let c: Config = serde_yaml_ng::from_str(base).unwrap();
+        assert!(c.cache.enabled);
+        assert_eq!(c.cache.disk_mib, 2048);
+        assert!(!c.s63_sample.enabled);
+        for extra in [
+            "cache: {enabld: false}",
+            "sources:\n  a: {directory: a}\n  a: {directory: b}",
+            "s63_sample: {enabled: true, path: external}",
+        ] {
+            assert!(serde_yaml_ng::from_str::<Config>(&format!("{base}{extra}")).is_err());
+        }
+    }
+}

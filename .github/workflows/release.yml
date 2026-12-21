@@ -1,0 +1,75 @@
+name: Test and publish
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['[0-9]*.[0-9]*.[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Check the release version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF_NAME" == "$version" ]]
+          fi
+          grep -Fx "version: $version" deploy/helm/rustmapserver/Chart.yaml
+          grep -Fx "appVersion: \"$version\"" deploy/helm/rustmapserver/Chart.yaml
+      - name: Prepare build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgdal-dev pkg-config
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+          rustup override set 1.100.1
+      - name: Check source without chart fixtures
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked --release
+      - name: Check deployment examples
+        run: |
+          helm lint deploy/helm/rustmapserver
+          helm lint deploy/helm/rustmapserver -f deploy/helm/rustmapserver/values-rancher.yaml
+          helm template charts deploy/helm/rustmapserver --set config.s63_sample.enabled=true --set s63Sample.existingClaim=iho-test > /dev/null
+          cd deploy/compose
+          docker compose --env-file .env.example -f compose.yaml config --quiet
+          docker compose --env-file .env.example -f compose.yaml -f compose.s63.yaml config --quiet
+
+  image:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'AShapira/RustMapServer'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/ashapira/rustmapserver
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Build and inspect the tagged image
+        run: |
+          docker build --provenance=false -f Containerfile --build-arg VERSION="$GITHUB_REF_NAME" \
+            --build-arg REVISION="$GITHUB_SHA" -t "$IMAGE:$GITHUB_REF_NAME" .
+          test "$(docker run --rm --read-only --network none "$IMAGE:$GITHUB_REF_NAME" --version)" = "enc-server $GITHUB_REF_NAME"
+          docker save "$IMAGE:$GITHUB_REF_NAME" -o "$RUNNER_TEMP/release.tar"
+          python3 tests/image.py "$RUNNER_TEMP/release.tar"
+      - name: Publish to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$IMAGE:$GITHUB_REF_NAME"
+          docker image inspect "$IMAGE:$GITHUB_REF_NAME" --format '{{index .RepoDigests 0}}' | tee -a "$GITHUB_STEP_SUMMARY"

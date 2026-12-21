@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chart directory | RustMapServer</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f7;color:#122f43;font:15px/1.5 system-ui,sans-serif}
+main,.wrap{max-width:1120px;margin:auto;padding:0 32px}
+header{background:#0f293d;color:white;position:relative;overflow:hidden}
+.wrap{position:relative;padding-top:26px;padding-bottom:36px}
+.brand,.row,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{font-weight:660;letter-spacing:-.3px;font-size:17px}
+#status{color:#a5e6d8;font:13px ui-monospace,monospace;margin-left:auto}
+h1{font-size:clamp(32px,5vw,46px);letter-spacing:-1.8px;line-height:1.14;margin:38px 0 10px;font-weight:640}
+p{margin:0;color:#536d7d}header p{color:#bfceda;max-width:530px;font-size:16px}
+#depth{position:absolute;right:0;top:-45%;height:205%;width:50%;opacity:.34}
+nav{margin-top:25px;gap:10px}
+nav a{border:1px solid #476779;color:#aff2e2;text-decoration:none;padding:8px 12px;font-size:13px;border-radius:6px;background:#122f43}
+nav a:hover{background:#21475c}
+.row{justify-content:space-between;margin:32px 0 14px}
+h2{font-size:21px;letter-spacing:-.55px;margin:0}
+input{width:285px;background:white;color:inherit;font:inherit;border:1px solid #cad6dc;padding:9px 14px;border-radius:7px}
+article{background:white;border:1px solid #d7e1e5;border-radius:11px;overflow:hidden;box-shadow:0 3px 10px #17384a05}
+.entry{display:grid;grid-template-columns:minmax(0,2.5fr) 1.2fr 1fr 1.15fr;align-items:center;gap:18px;padding:19px 24px;border-top:1px solid #e3eaee}
+.label{border:0;background:#e9f0f3;color:#526d7c;font-size:12px;font-weight:650;letter-spacing:.6px;text-transform:uppercase;padding-block:12px}
+strong,code{display:block;overflow-wrap:anywhere}
+strong{font-weight:640;font-size:16px}
+code{font-size:13px;color:#617a86;margin-top:3px}
+.entry a{justify-self:end;font-size:14px;text-decoration:none;font-weight:630;color:#006963;padding:8px 12px;background:#e3f4ef;border-radius:6px}
+.entry a:hover{color:white;background:#006963}
+#notice:not(:empty){background:#fff4d8;padding:14px 20px;border-left:4px solid #f0ad32;margin:20px 0;max-height:150px;overflow:auto}
+footer{justify-content:space-between;padding:20px 0 30px;color:#587180;font-size:13px}
+#empty{padding:28px;text-align:center}
+small{display:block;color:#81591d}
+@media(max-width:680px){main,.wrap{padding-inline:18px}.entry{grid-template-columns:1fr auto;gap:6px 12px;padding:16px}.label{display:none}.entry a{grid-area:1/2/3/3}.count{font-size:13px}.kind{font-size:13px;color:#516f7a}input{width:100%}#depth{opacity:.16;width:90%}#status{font-size:11px}}
+</style>
+<header>
+<svg id="depth" aria-hidden="true" viewBox="0 0 560 480" fill="none" stroke="#59c6bf"></svg>
+<div class="wrap">
+<div class="brand"><svg width="32" height="32" viewBox="0 0 36 36" fill="none" stroke="#99e8da" stroke-width="1.6" aria-hidden="true"><circle cx="18" cy="18" r="14"/><path d="M18 0v7M0 18h7m22 0h7M18 29v7"/><path d="m24 6-2 15-10 9 2-15Z" fill="#99e8da"/><path d="m14 15 8 6-10 9Z" fill="#196371"/></svg>RustMapServer<span id="status"></span></div>
+<h1>Chart directory</h1>
+<p>Explore electronic navigational charts or connect your GIS client to a map service.</p>
+<nav aria-label="GetCapabilities" id="services"></nav>
+</div>
+</header>
+<main>
+<div role="alert" id="notice"></div>
+<div class="row"><h2 id="title">Available layers</h2><input type="search" placeholder="Find a layer by name or ID" aria-label="Filter layers" id="filter"></div>
+<article>
+<div class="entry label"><span>Layer / ID</span><span>Source</span><span>Cells</span><span></span></div>
+<div id="list"></div>
+<p id="empty">Reading layers&hellip;</p>
+</article>
+<footer><span>For shore GIS and testing only &middot; Not for navigation</span><span id="disk"></span></footer>
+</main>
+<script>
+const $=s=>document.getElementById(s);
+function node(parent,tag,text,cls){
+ const el=document.createElement(tag);
+ if(cls)el.className=cls;
+ el.textContent=text;
+ parent.append(el);
+ return el;
+}
+for(let i=0;i<27;i++){
+ const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+ path.setAttribute('d','M270 -40 C80 90 370 183 148 234 S235 463 52 546');
+ path.setAttribute('transform','translate('+i*17+' '+(-i*2)+') rotate('+(i*.7-12)+' 180 220)');
+ path.setAttribute('stroke-width',i%5===0?1.8:.8);
+ $('depth').append(path);
+}
+async function load(){
+ const res=await fetch('layers');
+ if(!res.ok)throw Error();
+ const {layers,wmts,warnings}=await res.json();
+ $('status').textContent='●  Service ready';
+ for(const text of warnings)node($('notice'),'div',text);
+ const services=[['WMS','1.3.0'],['WMS','1.1.1']];
+ if(wmts)services.push(['WMTS','1.0.0']);
+ for(const [s,v] of services){
+  const a=node($('services'),'a',s+' '+v+' GetCapabilities \u2197');
+  a.href=s.toLowerCase()+'?'+new URLSearchParams({SERVICE:s,REQUEST:'GetCapabilities',VERSION:v});
+ }
+ layers.sort((a,b)=>Number(b.id==='enc')-Number(a.id==='enc'));
+ function show(){
+  const q=$('filter').value.trim().toLowerCase();
+  $('list').replaceChildren();
+  for(const l of layers){
+   if(!(l.title+' '+l.id).toLowerCase().includes(q))continue;
+   const row=node($('list'),'div','','entry'),name=node(row,'div','');
+   node(name,'strong',l.title);node(name,'code',l.id);
+   if(l.id==='enc_s63_test')node(name,'small','IHO test 5.1 only');
+   node(row,'span',l.kind,'kind');
+   node(row,'span',l.count.toLocaleString()+(l.count===1?' cell':' cells'),'count');
+   node(row,'a','Open viewer \u2192').href='viewer?layer='+encodeURIComponent(l.id);
+  }
+  $('empty').hidden=!!$('list').childElementCount;
+  $('empty').textContent=q?'No matching layers.':'No active cells. Check the configured sources.';
+  $('title').textContent='Available layers ('+$('list').childElementCount+')';
+ }
+ $('filter').oninput=show;show();
+ const d=await fetch('cache').then(r=>r.json()).catch(()=>({}));
+ $('disk').textContent=d.limit?'S-57 disk cache  '+Math.round(d.mib)+' / '+d.limit+' MiB':'S-57 cache in memory';
+}
+load().catch(()=>{$('empty').textContent='Could not read the chart directory. Reload to retry.'});
+</script>
+</html>

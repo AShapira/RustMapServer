@@ -1,0 +1,23 @@
+server:
+  listen: "0.0.0.0:8080"
+  public_url: "https://charts.intra.example:8443"
+  wmts: true
+cache:
+  enabled: true
+  directory: /cache/s57
+  disk_mib: 2048
+  min_free_mib: 256
+  memory_mib: 256
+s63_sample:
+  enabled: false
+# Remove sources you do not supply. Paths are inside the container.
+sources:
+  noaa:
+    title: NOAA exchange set
+    catalog: /charts/delivery-02/noaa/ENC_ROOT/CATALOG.031
+  mediterranean:
+    title: Mediterranean charts
+    directory: /charts/delivery-02/mediterranean
+  harbor:
+    title: Long Beach to Atlantic Beach
+    cell: /charts/delivery-02/harbor/US5NY1BH.000

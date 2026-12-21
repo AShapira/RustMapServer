@@ -1,0 +1,36 @@
+services:
+  charts:
+    image: "${RUSTMAP_IMAGE:?Set RUSTMAP_IMAGE}"
+    pull_policy: missing
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    memswap_limit: 2g
+    ulimits:
+      core: 0
+    command: ["--config", "/config/config.yaml"]
+    read_only: true
+    volumes:
+      - ./config:/config:ro
+      - ./charts:/charts:ro
+      - rustmap-cache:/cache:rw
+
+  nginx:
+    image: "${NGINX_IMAGE:?Set NGINX_IMAGE}"
+    pull_policy: missing
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [charts]
+    ports:
+      - "${HTTPS_PORT:-8443}:8443"
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./tls:/etc/nginx/tls:ro
+
+volumes:
+  rustmap-cache:
+    external: true
+    name: rustmap-cache

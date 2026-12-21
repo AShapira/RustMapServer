@@ -1,0 +1,7 @@
+IHO S-63 Appendix 1 v1.5, test 5.1. For application testing and
+verification of S-63 compliance only. NOT FOR NAVIGATION.
+The chart material remains the copyright of the national Hydrographic Office.
+Limit copying, storage and transmission to that testing purpose. Destroy
+working copies when no longer required. The material is supplied without
+warranty. See IHO S-63 Appendix 1 sections 2.3 through 2.3.2:
+https://iho.int/uploads/user/pubs/standards/s-63/S-63_Ed1.2.2_FINAL.pdf#page=107
