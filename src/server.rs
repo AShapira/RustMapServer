@@ -1,11 +1,15 @@
 use crate::access::{Grant, Policy, Seats};
 use crate::cache;
 use crate::chart::{
+    extent,
     registry::{Named, Registry},
-    Catalog,
+    union, Catalog,
 };
 use crate::config::Config;
+mod admission;
 mod features;
+mod operations;
+mod warmup;
 mod web;
 use crate::ogc::{self, Error, Layer, Operation, Query, Version};
 use crate::protected::IhoTestExchange;
@@ -22,7 +26,10 @@ use clap::Parser;
 use std::{
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, Mutex, RwLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock, RwLock,
+    },
     time::Instant,
 };
 use tiny_skia::Pixmap;
@@ -91,23 +98,6 @@ struct Holdings {
     sample: bool,
     test: Option<IhoTestExchange>,
 }
-fn extent([w, s, e, n]: [f64; 4]) -> [f64; 4] {
-    if w > e {
-        [-180., s, 180., n]
-    } else {
-        [w, s, e, n]
-    }
-}
-
-fn union(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
-    [
-        a[0].min(b[0]),
-        a[1].min(b[1]),
-        a[2].max(b[2]),
-        a[3].max(b[3]),
-    ]
-}
-
 fn envelope(bounds: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
     bounds.map(extent).reduce(union)
 }
@@ -122,7 +112,7 @@ impl Holdings {
                 match IhoTestExchange::mounted_sample() {
                     Ok(test) => Some(test),
                     Err(e) => {
-                        eprintln!("S-63 sample unavailable: {e}");
+                        tracing::warn!("S-63 sample unavailable: {e}");
                         registry
                             .warnings
                             .push("S-63 sample unavailable. Check the server log.".into());
@@ -192,7 +182,7 @@ impl Holdings {
     fn layers(&self, grant: &Grant, tile: bool) -> Vec<Layer<'_>> {
         let mut layers = Vec::new();
         for (id, layer) in &self.registry.layers {
-            if let Some(bounds) = envelope(layer.catalog.cells().iter().map(|c| c.bbox)) {
+            if let Some(bounds) = layer.catalog.bounds {
                 layers.push(Layer {
                     name: id,
                     title: &layer.title,
@@ -229,11 +219,18 @@ struct Runtime {
     groups: Option<crate::tiles::Groups>,
     storage: Arc<cache::Cache>,
     live: RwLock<Arc<Snapshot>>,
-    workers: Arc<Semaphore>,
+    workers: admission::RenderPool,
+    ops: operations::Operations,
+    startup_seconds: OnceLock<f64>,
+    warmup: OnceLock<warmup::Report>,
+    draining: AtomicBool,
     seats: Mutex<Seats>,
     base: String,
 }
 impl Runtime {
+    fn accepting_requests(&self) -> bool {
+        self.startup_seconds.get().is_some() && !self.draining.load(Ordering::Acquire)
+    }
     fn current(&self) -> Arc<Snapshot> {
         Arc::clone(&self.live.read().unwrap_or_else(|p| p.into_inner()))
     }
@@ -288,7 +285,7 @@ fn ogc_error(v: Version, error: Error) -> Response {
 }
 
 async fn health(State(rt): State<Arc<Runtime>>) -> impl IntoResponse {
-    if rt.current().locked {
+    if !rt.accepting_requests() || rt.current().locked {
         unavailable()
     } else {
         response(StatusCode::OK, "text/plain", "ready\n")
@@ -416,6 +413,7 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                 tile_index.filter(|_| info.is_none() && !protected && requested.len() == 1)
             {
                 let Ok(slot) = rt.tile_slots.clone().try_acquire_owned() else {
+                    rt.ops.tile_rejected.inc();
                     return unavailable();
                 };
                 let rt = rt.clone();
@@ -429,8 +427,10 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                         rt.groups.as_ref(),
                         rt.storage.store(cache::Part::Tiles),
                         |expanded| {
-                            let _worker =
-                                rt.workers.try_acquire().map_err(|_| PictureError::Busy)?;
+                            // This closure runs on the blocking pool, once per metatile miss.
+                            let _worker = tokio::runtime::Handle::current()
+                                .block_on(rt.workers.acquire())
+                                .ok_or(PictureError::Busy)?;
                             cache::count(&cache::DRAWS);
                             picture(&holdings, &grant, expanded, &requested, None)
                         },
@@ -439,7 +439,7 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                 })
                 .await
             } else {
-                let Ok(worker) = rt.workers.clone().try_acquire_owned() else {
+                let Some(worker) = rt.workers.acquire().await else {
                     return unavailable();
                 };
                 let lease = if protected && !holdings.sample {
@@ -520,7 +520,11 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                     ),
                 ),
                 Ok(Err(PictureError::Data(reason))) => {
-                    eprintln!("Map unavailable: {reason}");
+                    if protected {
+                        tracing::error!("Protected rendering unavailable");
+                    } else {
+                        tracing::error!("Map unavailable: {reason}");
+                    }
                     response(
                         StatusCode::SERVICE_UNAVAILABLE,
                         "text/xml",
@@ -719,7 +723,79 @@ fn reload(rt: &Runtime, options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+fn delivery(holdings: &Holdings, config: Option<&Config>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for layer in holdings.registry.layers.values() {
+        digest.update(layer.catalog.generation);
+    }
+    digest.update([u8::from(holdings.sample)]);
+    let name = config
+        .and_then(|c| c.server.delivery.as_deref())
+        .unwrap_or("auto");
+    format!("{}-{}", name, &format!("{:x}", digest.finalize())[..16])
+}
+
+fn build_runtime(
+    options: &Options,
+    holdings: Arc<Holdings>,
+    storage: Arc<cache::Cache>,
+    policy: Option<Arc<Policy>>,
+    base: String,
+) -> Result<Arc<Runtime>, String> {
+    let cfg = options.file.as_ref();
+    let revision = delivery(&holdings, cfg);
+    let disk_limit = if options.storage.cache_dir.is_some() {
+        u64::from(options.storage.disk_cache_mib) << 20
+    } else {
+        0
+    };
+    Ok(Arc::new(Runtime {
+        ops: operations::Operations::new(revision, disk_limit)?,
+        startup_seconds: OnceLock::new(),
+        warmup: OnceLock::new(),
+        draining: AtomicBool::new(false),
+        tile_slots: Arc::new(Semaphore::new(options.workers as usize * 8)),
+        groups: (!options.no_tile_sharing).then(crate::tiles::Groups::default),
+        storage,
+        live: RwLock::new(Arc::new(Snapshot {
+            holdings,
+            policy,
+            locked: false,
+            protected_ready: true,
+        })),
+        workers: admission::RenderPool::new(
+            options.workers as usize,
+            cfg.map_or(0, |c| c.server.queue_size as usize),
+            cfg.map_or(0, |c| c.server.queue_timeout_ms),
+        ),
+        seats: Mutex::default(),
+        base,
+    }))
+}
+
+fn routes(runtime: &Arc<Runtime>, options: &Options) -> Result<Router, String> {
+    let mut router = Router::new()
+        .route("/wms", get(wms))
+        .route("/healthz", get(health))
+        .route("/readyz", get(health))
+        .route(
+            "/livez",
+            get(|| async { response(StatusCode::OK, "text/plain", "alive\n") }),
+        );
+    if options.wmts {
+        router = router.route("/wmts", get(wmts));
+    }
+    if options.file.is_some() {
+        router = web::routes(router, runtime, options)?.layer(
+            axum::middleware::from_fn_with_state(runtime.clone(), operations::observe),
+        );
+    }
+    Ok(router.with_state(runtime.clone()))
+}
+
 pub async fn run() -> Result<(), String> {
+    let started = Instant::now();
     let mut opts = Options::parse();
     if let Some(path) = &opts.config {
         let cfg = Config::read(path)?;
@@ -743,13 +819,13 @@ pub async fn run() -> Result<(), String> {
         .or_else(|| storage.store(cache::Part::Tiles))
         .or_else(|| storage.store(cache::Part::Cells))
     {
-        eprintln!(
+        tracing::info!(
             "S-57 disk cache: {} bytes used, limit {} MiB",
             disk.usage(),
             options.storage.disk_cache_mib
         );
     } else {
-        eprintln!("S-57 cache: RAM only");
+        tracing::info!("S-57 cache: RAM only");
     }
     let policy = read_policy(&options)?;
     holdings.validate_policy(policy.as_deref())?;
@@ -776,29 +852,21 @@ pub async fn run() -> Result<(), String> {
         let path = format!("{}/", base.path());
         base.set_path(&path);
     }
-    let runtime = Arc::new(Runtime {
-        tile_slots: Arc::new(Semaphore::new(options.workers as usize * 8)),
-        groups: (!options.no_tile_sharing).then(crate::tiles::Groups::default),
-        storage,
-        live: RwLock::new(Arc::new(Snapshot {
-            holdings,
-            policy,
-            locked: false,
-            protected_ready: true,
-        })),
-        workers: Arc::new(Semaphore::new(options.workers as usize)),
-        seats: Mutex::default(),
-        base: base.into(),
-    });
-    let mut router = Router::new()
-        .route("/wms", get(wms))
-        .route("/healthz", get(health));
-    if options.wmts {
-        router = router.route("/wmts", get(wmts));
-    }
-    if options.file.is_some() {
-        router = web::routes(router, &runtime, &options)?;
-    }
+    let cfg = options.file.as_ref();
+    let metrics_listener = if let Some(address) = cfg.and_then(|c| c.server.metrics_listen) {
+        let socket = tokio::net::TcpListener::bind(address)
+            .await
+            .map_err(|e| format!("metrics listener: {e}"))?;
+        tracing::info!(
+            "Metrics listening on {}",
+            socket.local_addr().map_err(|e| e.to_string())?
+        );
+        Some(socket)
+    } else {
+        None
+    };
+    let runtime = build_runtime(&options, holdings, storage, policy, base.into())?;
+    let router = routes(&runtime, &options)?;
     #[cfg(unix)]
     {
         if options.storage.cache_stats {
@@ -818,14 +886,14 @@ pub async fn run() -> Result<(), String> {
         tokio::spawn(async move {
             while hup.recv().await.is_some() {
                 if opts.file.is_some() {
-                    eprintln!("Restart to apply file configuration changes");
+                    tracing::info!("Restart to apply file configuration changes");
                     continue;
                 }
                 let (rt, opts) = (rt.clone(), opts.clone());
                 match tokio::task::spawn_blocking(move || reload(&rt, &opts)).await {
-                    Ok(Ok(())) => eprintln!("Chart catalogue reloaded"),
-                    Ok(Err(e)) => eprintln!("Reload failed: {e}"),
-                    Err(_) => eprintln!("Reload interrupted"),
+                    Ok(Ok(())) => tracing::info!("Chart catalogue reloaded"),
+                    Ok(Err(e)) => tracing::error!("Reload failed: {e}"),
+                    Err(_) => tracing::error!("Reload interrupted"),
                 }
             }
         });
@@ -846,9 +914,127 @@ pub async fn run() -> Result<(), String> {
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    eprintln!("Listening on {addr}");
-    axum::serve(listener, router.with_state(runtime))
-        .with_graceful_shutdown(shutdown)
-        .await
-        .map_err(|e| e.to_string())
+    let drain = runtime.clone();
+    let file_mode = cfg.is_some();
+    let stop = async move {
+        shutdown.await;
+        drain.draining.store(true, Ordering::Release);
+        tracing::info!("Draining requests");
+        if file_mode {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    };
+    let server = async {
+        let app = axum::serve(listener, router).with_graceful_shutdown(stop);
+        if let Some(socket) = metrics_listener {
+            let metrics = Router::new()
+                .route("/metrics", get(operations::scrape))
+                .with_state(runtime.clone());
+            tokio::select! {
+                result = app => result,
+                result = axum::serve(socket, metrics) => result,
+            }
+        } else {
+            app.await
+        }
+    };
+    tokio::pin!(server);
+    if let Some(config) = cfg.filter(|c| c.warmup.enabled && !c.sources.is_empty()) {
+        // Serve probes and metrics while the application is still gated.
+        tokio::select! {
+            result = &mut server => return result.map_err(|e| e.to_string()),
+            result = warmup::run(&runtime, config) => {
+                let report = result?;
+                if !runtime.draining.load(Ordering::Acquire) {
+                    tracing::info!(areas=report.areas, tiles=report.tiles, warmup_seconds=report.seconds, "Cache warm-up complete");
+                    let _ = runtime.warmup.set(report);
+                }
+            }
+        }
+    }
+    if !runtime.draining.load(Ordering::Acquire) {
+        let elapsed = *runtime
+            .startup_seconds
+            .get_or_init(|| started.elapsed().as_secs_f64());
+        tracing::info!(startup_seconds=elapsed, revision=%runtime.ops.revision, workers=runtime.workers.capacity, "Catalogue ready");
+        tracing::info!("Listening on {addr}");
+    }
+    let result = server.await;
+    tracing::info!("Server stopped");
+    result.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn probes_request_metadata_and_scrape_isolation() {
+        // No chart files needed for routing, shutdown and instrumentation checks.
+        let mut opts = Options::parse_from(["enc-server"]);
+        opts.file = Some(serde_yaml_ng::from_str(
+            "server: {listen: '127.0.0.1:0', public_url: 'http://localhost', delivery: example}"
+        ).unwrap());
+        let rt = build_runtime(
+            &opts,
+            Arc::new(Holdings {
+                registry: Registry::default(),
+                sample: false,
+                test: None,
+            }),
+            Arc::default(),
+            None,
+            "http://localhost/".to_owned(),
+        )
+        .unwrap();
+        let router = routes(&rt, &opts).unwrap();
+        let get = |path: &str| {
+            router.clone().oneshot(
+                Request::get(path)
+                    .header("authorization", "Bearer do-not-log")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+        };
+        assert_eq!(get("/livez").await.unwrap().status(), 200);
+        for path in ["/readyz", "/healthz", "/wms", "/layers"] {
+            let response = get(path).await.unwrap();
+            assert_eq!(response.status(), 503);
+            assert_eq!(response.headers()["retry-after"], "2");
+        }
+        rt.startup_seconds.set(1.).unwrap();
+        let ready = get("/healthz").await.unwrap();
+        assert_eq!(ready.status(), 200);
+        assert!(ready.headers()["x-enc-revision"]
+            .to_str()
+            .unwrap()
+            .starts_with("example-"));
+        let bad = get("/wms?request=GetMap&bbox=sensitive").await.unwrap();
+        assert_eq!(bad.status(), 400);
+        assert_ne!(
+            ready.headers()["x-request-id"],
+            bad.headers()["x-request-id"]
+        );
+        assert_eq!(get("/metrics").await.unwrap().status(), 404);
+        let scrape = operations::scrape(State(rt.clone())).await;
+        assert_eq!(scrape.status(), 200);
+        let text = axum::body::to_bytes(scrape.into_body(), 65536)
+            .await
+            .unwrap();
+        let text = std::str::from_utf8(&text).unwrap();
+        assert!(text.contains(r#"rustmap_http_requests_total{operation="wms_map",status="400"} 1"#));
+        assert!(text.contains("rustmap_http_active_requests 0"));
+        assert!(text.contains("rustmap_render_workers 2"));
+        assert!(text.contains("rustmap_cache_disk_active 0"));
+        assert!(!text.contains("sensitive") && !text.contains("do-not-log"));
+        rt.draining.store(true, Ordering::Release);
+        for path in ["/readyz", "/healthz", "/wms"] {
+            let response = get(path).await.unwrap();
+            assert_eq!(response.status(), 503);
+            assert_eq!(response.headers()["retry-after"], "2");
+        }
+        assert_eq!(get("/livez").await.unwrap().status(), 200);
+    }
 }

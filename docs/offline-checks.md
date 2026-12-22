@@ -1,5 +1,45 @@
 # Air-gapped deployment verification
 
+## 0.3.0 production candidate, 22 December 2026
+
+All 44 Rust unit tests, including the external NOAA and IHO fixtures, and the logging integration test passed. The release build passed formatting and Clippy. Hardened CLI checks passed with and without disk caching. Chromium verified the hosted viewer and simulated a revision change in WMS and WMTS modes. File-mode tests verified log sampling, redaction, request IDs, the separate metrics port and SIGTERM readiness transitions.
+
+A rootless Podman Compose check used a separate cache volume, a local certificate and NGINX on loopback. JSON logs appeared in the charts container. Restarting preserved the index, tile hits and image hashes. Public `/metrics` returned 404. Promtool accepted the internal scrape, eight alerts and 31 dashboard queries. Helm rendered standalone, production, large-catalogue, maintenance, fixed-replica and RAM-only configurations. Kubeconform validated Kubernetes 1.32 and monitoring resources. The final image check covered ten layers and 416 files. Grype reported no findings in the candidate archive or completed SBOM with its 20 December database.
+
+### Baseline before automatic warming
+
+Three Podman application containers shared the read-only 7,114-cell NOAA catalogue and had independent cache volumes. A local NGINX proxy used HTTPS and least connections. The client and containers shared one host. The client initialized 300 stateless sessions and scheduled 25 WMS and 25 WMTS users at five-second intervals. Each run below measured 600 views per mode over two minutes. Latencies cover completed views including retries. The [recorded reports](benchmarks/production-local-2026-12-22.json) include warm-up failures.
+
+| Per-container decoded cache / memory limit | Initial disk state | Warm-up | WMS completed | WMS p95 | WMTS completed | WMTS p95 |
+|---|---|---|---|---|---|---|
+| 256 MiB / 2 GiB | Empty | 45 s | 561/600 | 2446 ms | 593/600 | 1736 ms |
+| 2 GiB / 4 GiB | Empty | 45 s | 600/600 | 163 ms | 600/600 | 86 ms |
+| 2 GiB / 4 GiB | Reused | 60 s | 600/600 | 141 ms | 600/600 | 12 ms |
+
+The smaller cache recorded 6,172 decoded-cell evictions across the three processes. The larger empty-disk run had none. Its first 45 seconds still completed only 184 of 225 views per mode. Budget for cold startup and warm representative areas before restoring traffic. These dimensions are now the [production defaults](../deploy/helm/rustmapserver/values-production.yaml). Repeat the [staging acceptance test](operations.md#capacity-acceptance) with site data.
+
+```sh
+python3 tests/capacity.py https://charts.intra.example --warmup 45 --seconds 120 \
+  --area -74.00 40.67 14 --area -122.435 37.81 14 --area -122.35 47.60 14 \
+  --area -71.045 42.35 14 --area -76.305 36.91 14 --area -80.135 25.77 14 \
+  --area -118.265 33.73 14 --area -76.575 39.26 14 --area -73.69 40.61 15 \
+  --area -90.055 29.945 14
+```
+
+During a separate 100-active-user stress test a replica restart and NGINX reload interrupted connections. WMS completed 400/450 views and WMTS completed 355/450. Afterward all 150 views completed in a 15-second recovery check using two locations. In another 100-active-user run one replica stopped while the proxy kept running. With one bounded upstream retry on connection failure, timeout or 502, all 900 views completed. The client saw 114 first-attempt errors, then recovered with 150 retries. Verify ingress endpoint removal and retry behavior on the target cluster.
+
+### Automatic cache warming, 22 December 2026
+
+The updated candidate passed 45 Rust unit tests, the logging integration test, HTTP and Chromium checks. In the fixture test the first client WMS view reused decoded cells and the first tile at each warmed zoom hit disk on both cold and reused volumes. A replica stopped during warming exited cleanly without announcing readiness. Helm and Kubeconform checked the production defaults with the site values applied last. Promtool validated eight alerts, 32 dashboard queries and the live scrape. The image and SBOM scans reported no findings with the local database.
+
+On one fresh Podman container with the full NOAA catalogue, the automatic selection warmed 12 areas and 532 tiles in 11.3 s. Total startup took 45.3 s. This test exercised automatic selection without a configured list.
+
+For the load test, three fresh containers used the production settings and the [ten NOAA areas](../deploy/helm/rustmapserver/values-noaa-warmup.yaml) matching the baseline workload. Each requested 432 tiles before readiness. Warming took 23.3–23.5 s per container and total startup took 66.3–68.7 s. During warming a direct probe observed HTTP 200 for `/livez`, HTTP 503 for `/readyz`, `/healthz`, `/layers` and `/wms`, and a working private metrics listener.
+
+The same 300 sessions with 50 active users ran through HTTPS after all three replicas became ready. Use the baseline command with `--warmup 0 --seconds 45` for this check. In the first 45 seconds of load, WMS completed 225/225 views at 119 ms p95 and WMTS completed 225/225 at 11 ms p95. Neither mode needed retries. All 2,892 client tile requests hit disk. No replica reported decoded-cell evictions. The [recorded results](benchmarks/warmup-local-2026-12-22.json) separate the single automatic sample from this configured workload. The empty client warm-up section has no observations. Other areas and zooms may still be cold.
+
+These local trials used development builds of the 0.3.0 candidate. The load generator, replica count and hardware were local. Rancher scheduling, HPA behavior, network policy enforcement, alert routing, Grafana import, real storage and the full 30-minute acceptance test still require site verification.
+
 ## 0.2.0 object search candidate, 21 December 2026
 
 The YAML deployment passed all 40 Rust tests with fixtures, the configured HTTP and Chromium tests, and the hardened legacy HTTP regression. Chromium found Woodsburgh Channel Buoy A34, selected it, retained its highlight after switching to WMTS, cleared results, capped a sounding search at 25 and blocked searches below zoom 10. WMS-only mode also passed. The IHO sample had no search control or feature collection. A local Podman build with networking disabled served the search script, the A34 feature, WMS and WMTS to a separate client on its isolated network.

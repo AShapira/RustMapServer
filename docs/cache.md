@@ -1,6 +1,6 @@
 # S-57 disk cache
 
-The Linux server can reuse S-57 data across restarts. In [YAML mode](deployment.md), disk caching defaults to enabled. Mount a private volume at `/cache`. The server creates `/cache/s57` and uses `cache.disk_mib` (2048), `cache.min_free_mib` (256) and a separate `cache.memory_mib` (256). The CLI flags below apply to legacy mode, which defaults to memory only. Original charts remain read-only in either mode. No offline conversion or tile seeding is required.
+The Linux server can reuse S-57 data across restarts. In [YAML mode](deployment.md), disk caching defaults to enabled. Mount a private volume at `/cache`. A single-instance deployment can reuse a persistent volume. The [scalable Helm profile](operations.md) uses a separate disposable volume in each pod. The server creates `/cache/s57` and uses `cache.disk_mib` (2048), `cache.min_free_mib` (256) and a separate `cache.memory_mib` (256 for standalone installations, 2048 for production). Production replicas [warm their own caches before readiness](operations.md#automatic-cache-warming). The CLI flags below apply to legacy mode, which defaults to memory only. Original charts remain read-only in either mode. No offline conversion or tile seeding is required.
 
 ## Run locally
 

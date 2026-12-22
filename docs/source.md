@@ -1,6 +1,6 @@
 # Source for RustMapServer releases
 
-The corresponding source archive for 0.2.0 is `RustMapServer-0.2.0-source.tar.gz`. It contains the project, locked Rust crates and Cargo source configuration, plus the GDAL and PROJ source tarballs under `native-sources/`. Automatic GitHub downloads contain only the Git tree. See the [release list](https://github.com/AShapira/RustMapServer/releases) for published versions.
+The corresponding source archive for 0.3.0 is `RustMapServer-0.3.0-source.tar.gz`. It contains the project, locked Rust crates and Cargo source configuration, plus the GDAL and PROJ source tarballs under `native-sources/`. Automatic GitHub downloads contain only the Git tree. See the [release list](https://github.com/AShapira/RustMapServer/releases) for published versions.
 
 ## Build the server
 
@@ -21,8 +21,8 @@ The build verifies the SHA-256 hashes in [native.sh](../deploy/image/native.sh),
 
 ```sh
 mkdir -p target/audit
-podman build -f Containerfile -t localhost/rustmapserver:0.2.0 .
-podman save -o target/audit/release.tar localhost/rustmapserver:0.2.0
+podman build -f Containerfile -t localhost/rustmapserver:0.3.0 .
+podman save -o target/audit/release.tar localhost/rustmapserver:0.3.0
 sh tools/scan-tools.sh target/audit/bin
 export PATH="$PWD/target/audit/bin:$PATH"
 grype db update
@@ -31,6 +31,16 @@ python3 tests/scan_image.py target/audit/release.tar target/audit
 ```
 
 The check inspects every layer, verifies Alpine and Rust package detection and adds GDAL, PROJ and bundled libgeotiff to Syft's inventory. It scans both the archive and that SBOM. High and Critical matches, including unfixed findings, block release. Keep the JSON reports, scan date and archive hash together. Database changes and different scanners can change the result. Repeat the check before deployment. Runtime operation requires no downloads.
+
+## Validate the deployment
+
+The chart tests use Helm, Python 3 with PyYAML, Kubeconform and Promtool. Run them on a connected Linux amd64 build host. Kubeconform retrieves Kubernetes and Prometheus Operator schemas. The dashboard checks parse the PromQL queries with concrete namespace and release labels.
+
+```sh
+sh tools/deployment-tools.sh target/deployment/bin
+export PATH="$PWD/target/deployment/bin:$PATH"
+python3 tests/deployment.py
+```
 
 ## Rebuild the style archive
 

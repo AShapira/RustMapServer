@@ -80,6 +80,7 @@ pub fn render(
         cache::count(&cache::TILE_HITS);
         return Ok(bytes);
     }
+    cache::count(&cache::TILE_MISSES);
     let (expanded, x, y) = tile.metatile(map);
     let slot = groups.map_or_else(|| Arc::new(Draw::new()), |g| g.join(group));
     let image = slot

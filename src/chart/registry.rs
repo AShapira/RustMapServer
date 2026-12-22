@@ -47,9 +47,11 @@ impl Registry {
         let mut registry = Self::default();
         let shared = Arc::new(Shared::default());
         for (name, input) in &cfg.sources {
+            let start = std::time::Instant::now();
             let mut catalog = source::configured(input)
                 .and_then(|g| Catalog::from_groups(g, budget, storage.clone(), shared.clone()))
                 .map_err(|e| format!("Source {name}: {e}"))?;
+            tracing::info!(source=%name, active_cells=catalog.cells().len(), duration_ms=start.elapsed().as_millis() as u64, "Source loaded");
             catalog.generation = disk::key(&[name.as_bytes(), &catalog.generation]);
             registry.layers.insert(
                 name.clone(),
@@ -82,7 +84,7 @@ impl Registry {
                     Ok(None) => (),
                     Err(reason) => {
                         let message = format!("All charts omitted {id}: {reason}.");
-                        eprintln!("Warning: {message}");
+                        tracing::warn!("Warning: {message}");
                         registry.warnings.push(message);
                     }
                 }

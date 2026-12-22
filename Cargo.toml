@@ -1,6 +1,6 @@
 [package]
 name = "enc-server"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -31,7 +31,10 @@ sha1 = "0.10"
 sha2 = "0.10"
 subtle = "2"
 tiny-skia = "0.11"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time", "sync"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json"] }
+prometheus = { version = "0.14", default-features = false }
 url = "2"
 zeroize = "1"
 zip = { version = "9.10", default-features = false, features = ["deflate"] }
@@ -39,3 +42,6 @@ serde_yaml_ng = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

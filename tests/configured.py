@@ -98,6 +98,88 @@ def serve(binary, root, text, asset):
             server.wait(timeout=10)
 
 
+def check_operations(binary, config, root, asset):
+    path = root / "ops.yaml"
+    path.write_text(config.replace("  wmts: true", """  wmts: true
+  delivery: regression
+  metrics_listen: 127.0.0.1:0
+warmup:
+  enabled: true
+  areas:
+    - {longitude: -73.5947141, latitude: 40.5710035, zoom: 16}"""))
+    for percent in ("0", "100"):
+        env = dict(os.environ, RUSTMAP_TEST_ASSET=str(asset), RUSTMAP_LOG_FORMAT="json",
+                   RUSTMAP_LOG_LEVEL="info", RUSTMAP_LOG_SUCCESS_PERCENT=percent)
+        with subprocess.Popen([binary, "--config", path], env=env,
+                              stderr=subprocess.PIPE, text=True) as server:
+            records = []
+
+            def wait(prefix):
+                for line in server.stderr:
+                    records.append(json.loads(line))
+                    msg = records[-1]["message"]
+                    if msg.startswith(prefix):
+                        return msg[len(prefix):]
+                raise RuntimeError(records)
+
+            try:
+                metrics = "http://" + wait("Metrics listening on ")
+                base = "http://" + wait("Listening on ")
+                warmed = next(r for r in records if r["message"] == "Cache warm-up complete")
+                assert warmed["areas"] == 1 and warmed["tiles"] > 0
+                assert warmed["warmup_seconds"] > 0
+                assert fetch(base, "readyz") == b"ready\n"
+                stats = fetch(metrics, "metrics").decode()
+
+                def metric(text, name):
+                    line = next(s for s in text.splitlines() if s.startswith("rustmap_" + name + " "))
+                    return float(line.split()[-1])
+
+                assert metric(stats, "warmup_areas") == 1
+                assert metric(stats, "warmup_tiles") == warmed["tiles"]
+                assert 0 < metric(stats, "warmup_seconds") <= metric(stats, "startup_seconds")
+                assert metric(stats, "cache_ram_bytes") > 0
+                assert 'operation="wmts_tile"' not in stats and 'operation="wms_map"' not in stats
+                # The first client map and tiles should reuse the warmed cells and PNGs.
+                view = dict(SERVICE="WMS", VERSION="1.1.1", REQUEST="GetMap", LAYERS="enc",
+                            STYLES="day", SRS="EPSG:4326", BBOX="-73.596,40.57,-73.594,40.572",
+                            WIDTH=256, HEIGHT=256, FORMAT="image/png")
+                png(fetch(base, "wms", view), (256, 256))
+                for zoom in (16, 17):
+                    png(fetch(base, "wmts", tile(-73.5947141, 40.5710035, zoom)), (256, 256))
+                after = fetch(metrics, "metrics").decode()
+                for event, delta in (("ram_misses", 0), ("tile_hits", 2)):
+                    name = f'cache_events_total{{event="{event}"}}'
+                    assert metric(after, name) == metric(stats, name) + delta
+                name = 'cache_events_total{event="ram_hits"}'
+                assert metric(after, name) > metric(stats, name)
+                with urllib.request.urlopen(base + "/layers") as r:
+                    assert r.headers["X-ENC-Revision"].startswith("regression-")
+                    request_id = r.headers["X-Request-Id"]
+                fetch(base, "wms", {"request": "private-text", "bbox": "private-location"},
+                      token="private-secret", status=400)
+                stats = fetch(metrics, "metrics").decode()
+                assert "rustmap_catalogue_cells 2" in stats
+                assert "rustmap_cache_disk_active 1" in stats
+                assert 'operation="invalid",status="400"' in stats
+                assert "private-" not in stats
+                server.terminate()
+                wait("Draining requests")
+                fetch(base, "readyz", status=503)
+                assert fetch(base, "livez") == b"alive\n"
+                wait("Server stopped")
+                assert server.wait(timeout=10) == 0
+            finally:
+                if server.poll() is None:
+                    server.kill()
+            assert "private-" not in json.dumps(records)
+            assert any(r.get("status") == 400 and r["level"] == "ERROR" for r in records)
+            matches = [r for r in records if r.get("request_id") == request_id]
+            assert len(matches) == (1 if percent == "100" else 0)
+            if matches:
+                assert matches[0]["operation"] == "catalogue" and matches[0]["duration_ms"] >= 0
+
+
 def run(args, root):
     data = root / "data"
     data.mkdir()
@@ -129,6 +211,8 @@ sources:
 s63_sample:
   enabled: true
 """
+    check_operations(args.server.resolve(), config, root, args.asset)
+
     def start(text=config, asset=args.asset):
         return serve(args.server.resolve(), root, text, asset)
 
@@ -144,6 +228,14 @@ s63_sample:
                 exercise(page, base + "/")
                 if search:
                     exercise_search(page, base + "/")
+
+                    def change_revision(route):
+                        r = route.fetch()
+                        route.fulfill(response=r, headers={**r.headers, "x-enc-revision": "next"})
+
+                    page.route("**/wm*s?*", change_revision)
+                    page.goto(base + "/viewer?layer=enc&mode=wmts")
+                    page.wait_for_function("document.querySelector('#msg').innerText.includes('delivery changed')")
                 browser.close()
 
     t = tile(-73.5947141, 40.5710035, 16)
@@ -215,16 +307,26 @@ s63_sample:
         check_ui(base, search=True)
     with start(config.replace("disk_mib: 16", "disk_mib: 1")) as base:
         assert json.loads(fetch(base, "cache"))["mib"] <= 1
-    with start(enabled.replace("wmts: true", "wmts: false").replace("enabled: true", "enabled: false")) as base:
+    wms_only = enabled.replace("wmts: true", "wmts: false").replace("enabled: true", "enabled: false")
+    with start(wms_only + "warmup: {enabled: true}\n") as base:
         assert test.encode() not in fetch(base, "layers")
         fetch(base, "wms", mixed, status=400)
         assert not json.loads(fetch(base, "layers"))["wmts"]
         check_ui(base, search=True)
-    with start(config.replace("cache:", "cache:\n  enabled: false")
+    with start(config.replace("cache:", "warmup: {enabled: true}\ncache:\n  enabled: false")
                .replace(f"{root}/cache", f"{root}/unused/cache")) as base:
         assert json.loads(fetch(base, "cache")) == {}
         png(fetch(base, "wmts", dict(t, LAYER="enc")), (256, 256))
         assert not (root / "unused").exists()
+    for area in ("longitude: 0, latitude: 0, zoom: 14",
+                 "longitude: 0, latitude: 86, zoom: 14",
+                 "longitude: 0, latitude: 0, zoom: 22",
+                 "longitude: 0, latitude: 0, zoom: 14, layer: enc_s63_test"):
+        try:
+            with start(config + "warmup:\n  enabled: true\n  areas: [{" + area + "}]\n"):
+                raise AssertionError("invalid warm-up accepted " + area)
+        except RuntimeError as exc:
+            assert "warmup.areas" in str(exc)
     for asset in (root / "missing.zip", data / "CATALOG.031"):
         with start(asset=asset) as base:
             directory = json.loads(fetch(base, "layers"))

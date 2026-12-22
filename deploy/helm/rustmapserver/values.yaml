@@ -1,7 +1,7 @@
 # Replace the example registry and tag with your internal, immutable release.
 image:
   repository: artifactory.intra.example/docker-local/rustmapserver
-  tag: "0.2.0"
+  tag: "0.3.0"
   digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
@@ -17,6 +17,8 @@ s63Sample:
 charts:
   existingClaim: enc-data
 cache:
+  type: existingClaim
+  sizeLimit: 3Gi
   existingClaim: rustmap-cache
 startup:
   periodSeconds: 5
@@ -33,15 +35,68 @@ config:
     public_url: "https://charts.intra.example"
     wmts: true
     features: false
+    workers: 2
+    queue_size: 8
+    queue_timeout_ms: 250
   cache:
     enabled: true
     directory: /cache/s57
     disk_mib: 2048
     min_free_mib: 256
     memory_mib: 256
+  warmup:
+    enabled: false
+    # An empty list samples up to 12 chart centres when enabled.
+    areas: []
   s63_sample:
     enabled: false
   sources:
     local:
       title: Local charts
       directory: /charts
+replicaCount: 1
+# normal serves traffic, stopped removes all pods, verify starts isolated pods.
+maintenance: normal
+autoscaling:
+  enabled: false
+  minReplicas: 3
+  maxReplicas: 12
+  targetCPU: 65
+  stabilizationSeconds: 300
+availability:
+  spread: false
+  disruptionBudget: false
+terminationGracePeriodSeconds: 60
+logging:
+  format: json
+  level: info
+  successPercent: 10
+networkPolicy:
+  enabled: false
+  # Replace these example peers with site-specific namespace and pod selectors.
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/component: controller
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: cattle-monitoring-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+monitoring:
+  serviceMonitor: false
+  rules: false
+  labels: {}
+  interval: 30s
+  alerts:
+    duration: 5m
+    errorRatio: 0.01
+    memoryRatio: 0.85
+    storageRatio: 0.90
+    workerRatio: 0.9
+    restarts: 3

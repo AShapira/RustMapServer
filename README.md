@@ -6,16 +6,18 @@ This is the standalone Rust ENC server from [geoserver-enc-plugin 0.11.0](https:
 
 **Input support.** The `enc` layer accepts unencrypted S-57 exchange directories and original ZIPs. The `enc_s63_test` layer accepts the official IHO S-63 software-test exchanges. It verifies installation-bound permits, supplier certificates, signatures, checksums and update eligibility before rendering. **Purchased S-63 charts still require a production OEM integration and supplier authorization for this installation, its users and image-serving rights.** The shipped test identity and trust profile are restricted to published IHO test transfers. [IHO protection scheme and OEM materials](https://iho.int/en/enc-data-protection-s-57)
 
-## Run the 0.2.0 release
+**RustMapServer 0.3.0** adds Kubernetes autoscaling, monitoring and automatic cache warming before readiness. The [production operations guide](docs/operations.md) covers capacity testing, delivery changes and rollback. The [Podman Desktop guide](deploy/compose/README.md#logs-and-resource-use-on-podman-desktop) covers local logs and resource use.
 
-For a published release, pull the Linux amd64 image from GitHub Container Registry. For a candidate, use the local build below. The following Bash example serves extracted S-57 cells from a local `charts` directory. Place the chart files there before starting the server. Use a new cache volume on first installation.
+## Run the 0.3.0 release
+
+Pull the Linux amd64 image from GitHub Container Registry or [build it locally](#build-online-and-run-a-minimal-cli-smoke-test-with-podman-desktop). The following Bash example serves extracted S-57 cells from a local `charts` directory. Place the chart files there before starting the server. Use a new cache volume on first installation.
 
 ```sh
-podman pull ghcr.io/ashapira/rustmapserver:0.2.0
+podman pull ghcr.io/ashapira/rustmapserver:0.3.0
 podman volume create --uid 65532 --gid 65532 rustmap-cache
 podman run --rm --read-only -p 127.0.0.1:8080:8080 \
   -v "$PWD/charts:/charts:ro" -v rustmap-cache:/cache \
-  ghcr.io/ashapira/rustmapserver:0.2.0
+  ghcr.io/ashapira/rustmapserver:0.3.0
 ```
 
 Open [the layer directory](http://127.0.0.1:8080/) for GetCapabilities links and viewers. The default config scans `/charts` recursively. Mount a custom YAML file at `/config/config.yaml` to specify individual cells, catalogs, directories and cache limits. Charts must be readable by UID 65532. **Do not use this server for navigation.**
@@ -36,13 +38,13 @@ On Windows or macOS, complete Podman Desktop onboarding and start the Podman mac
 
 ```sh
 podman info
-podman build -f Containerfile -t localhost/rustmapserver:0.2.0 .
+podman build -f Containerfile -t localhost/rustmapserver:0.3.0 .
 ```
 
 If the Windows WSL machine pulls the base image but the build reports `Could not resolve host: cdn.alpinelinux.org`, retry with the machine’s network for the build steps. Use the regular run command below to serve the charts. [Podman build networking](https://docs.podman.io/en/latest/markdown/podman-build.1.html#network-mode)
 
 ```sh
-podman build --network=host -f Containerfile -t localhost/rustmapserver:0.2.0 .
+podman build --network=host -f Containerfile -t localhost/rustmapserver:0.3.0 .
 ```
 
 Create a `data/podman-charts` directory in the checkout and extract one or more S-57 exchanges into it. For the map example below, download the NOAA Long Beach to Atlantic Beach cell and extract its ZIP into that directory. The server scans subdirectories, so an `ENC_ROOT` folder inside the mount is fine. Keep each `.000` base cell and its numbered updates together. [Download the sample cell from NOAA](https://charts.noaa.gov/ENCs/US5NY1BH.zip) · [NOAA S-57 chart catalogue](https://charts.noaa.gov/ENCs/ENCs.shtml)
@@ -62,7 +64,7 @@ chartDir="$(cd data/podman-charts && pwd)"
 Start the server with this command in either shell. The image runs as UID 65532, so its user needs read access to the chart files and traversal access to the mounted directories. The command mounts the originals and container root filesystem read-only, disables container swap with equal memory limits, and publishes port 8080 on this workstation. On SELinux-enforcing Linux, use `:ro,Z` for a dedicated chart directory that Podman can relabel. [Podman volume and resource options](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
 
 ```sh
-podman run -d --name enc-server --read-only --read-only-tmpfs=false --cap-drop=all --security-opt=no-new-privileges --ulimit core=0:0 --memory=2g --memory-swap=2g -p 127.0.0.1:8080:8080 -v "${chartDir}:/charts:ro" localhost/rustmapserver:0.2.0 --listen 0.0.0.0:8080 --public-url http://127.0.0.1:8080 --charts /charts
+podman run -d --name enc-server --read-only --read-only-tmpfs=false --cap-drop=all --security-opt=no-new-privileges --ulimit core=0:0 --memory=2g --memory-swap=2g -p 127.0.0.1:8080:8080 -v "${chartDir}:/charts:ro" localhost/rustmapserver:0.3.0 --listen 0.0.0.0:8080 --public-url http://127.0.0.1:8080 --charts /charts
 ```
 
 Open the health check in a browser. It returns `ready` when indexing finishes. Then open the sample map to see a 768 × 640 PNG of the New York cell. For your own charts, connect QGIS to `http://127.0.0.1:8080/wms`, add the `enc` layer and zoom to its extent. One layer serves all the cells in the mount. [Health check](http://127.0.0.1:8080/healthz) · [WMS capabilities](http://127.0.0.1:8080/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities) · [Sample map](http://127.0.0.1:8080/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=enc&STYLES=day&SRS=EPSG:4326&BBOX=-73.710,40.600,-73.665,40.625&WIDTH=768&HEIGHT=640&FORMAT=image/png)

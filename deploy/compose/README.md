@@ -52,3 +52,41 @@ podman compose -f compose.yaml -f compose.s63.yaml up -d --force-recreate
 ```
 
 Open `/viewer?layer=enc_s63_test`. This exact sample is accessible to everyone who can reach the server. To remove it, set the flag to false, recreate with only `compose.yaml` and follow the test-use notice.
+
+## Logs and resource use on Podman Desktop
+
+Open **Containers → the charts container → Logs**. For proxy startup and TLS issues, open the **nginx** container separately. NGINX access logging is disabled. In PowerShell from the Compose directory, use the following commands.
+
+```powershell
+podman compose logs --tail 100 charts
+podman compose logs -f charts
+podman compose logs nginx
+podman stats --no-stream
+podman info --format '{{ .Host.LogDriver }}'
+```
+
+The application writes JSON to container stderr. Podman manages the logs inside the Linux machine. There is no Windows log directory or log file in `rustmap-cache`. Compose may add prefixes and coloring. To export the original records before replacing a container, use its name or ID from Podman Desktop.
+
+```powershell
+$container = podman compose ps -q charts
+podman logs $container 2>&1 | Set-Content -Encoding utf8 rustmapserver.log
+```
+
+Retention and rotation depend on the Podman logging driver. Container replacement can remove local history. Forward or export logs if they must survive replacement. The external volume retains disposable S-57 cache entries across replacements.
+
+Set `RUSTMAP_LOG_LEVEL=info` and `RUSTMAP_LOG_SUCCESS_PERCENT=10` in `.env` for the defaults. Use `100` for temporary request diagnostics or `0` to suppress successful request logs. Error events remain enabled. Recreate the services after changing the environment. Correlate request logs with the `X-Request-Id` response header.
+
+Compose continues to run one server with a 2 GiB memory limit and a 256 MiB decoded cache. [Automatic cache warming](../../docs/operations.md#automatic-cache-warming) is off by default. To opt in, add top-level `warmup: {enabled: true}` to `config/config.yaml` and restart. Keep the area list small enough to fit the memory budget. Monitor the charts container logs for `Cache warm-up complete`. The proxy returns 503 for map requests while the server warms.
+
+YAML requests can wait up to 250 ms in a queue of eight jobs when both render workers are busy. `/readyz` and `/livez` are available through NGINX. A restart briefly interrupts service. The Compose file requests a 60-second stop grace period. Check the installed Compose provider's behavior and use `podman stop --time 60` with the container ID when a specific stop timeout is needed.
+
+No monitoring stack is required. To enable optional local scraping, set `server.metrics_listen` to `"0.0.0.0:9090"` in `config/config.yaml` and add this mapping under the `charts` service in a local Compose override.
+
+```yaml
+services:
+  charts:
+    ports:
+      - "127.0.0.1:19090:9090"
+```
+
+Recreate with `podman compose -f compose.yaml -f compose.metrics.yaml up -d --force-recreate` if the override is named `compose.metrics.yaml`. Check `http://127.0.0.1:19090/metrics`. Keep metrics on loopback. The default Compose setup publishes only NGINX and leaves the metrics listener disabled. The [operations guide](../../docs/operations.md) describes the log fields, application metrics and capacity test. Kubernetes resource panels require cluster data.

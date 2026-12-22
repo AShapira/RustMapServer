@@ -118,9 +118,12 @@ impl Cache {
 macro_rules! metrics {
     ($($name:ident),+) => {
         $(pub static $name:AtomicU64=AtomicU64::new(0);)+
+        pub fn counters() -> impl Iterator<Item=(&'static str,u64)> {
+            [$( (stringify!($name), $name.load(Relaxed)), )+].into_iter()
+        }
         pub fn report(cache:&Cache) {
             let bytes=cache.disk.as_ref().map_or(0,Store::usage);
-            eprintln!("Cache stats {}", serde_json::json!({
+            tracing::info!("Cache stats {}", serde_json::json!({
                 $(stringify!($name):$name.load(Relaxed),)+
                 "disk_bytes":bytes
             }));
@@ -133,6 +136,8 @@ metrics!(
     CELL_HITS,
     DECODES,
     RAM_HITS,
+    RAM_MISSES,
+    TILE_MISSES,
     EVICT_RAM,
     TILE_HITS,
     DRAWS,

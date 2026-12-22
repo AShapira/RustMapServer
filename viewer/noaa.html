@@ -79,8 +79,22 @@ const $=id=>document.getElementById(id), region=$('region'), canvas=$('chart'), 
 async function start(){
 const params=new URLSearchParams(location.search);
 const hosted=location.pathname.endsWith('/viewer');
+let revision;
+async function fetchChart(url,options){
+ const r=await fetch(url,options);
+ if(hosted&&r.ok&&r.headers.get('X-ENC-Revision')!==revision){
+  // Drop the entire in-flight mosaic, including any already decoded tiles.
+  ++version;
+  previous=null;
+  $('meter').style.width='0';
+  $('msg').textContent='Chart delivery changed. Reload the viewer.';
+  throw Error('delivery changed');
+ }
+ return r;
+}
 const site=hosted?await fetch('cells/'+encodeURIComponent(params.get('layer')||'enc')).then(r=>{
  if(!r.ok)throw Error('Unknown layer');
+ revision=r.headers.get('X-ENC-Revision');
  return r.json();
 }):null;
 const iho=hosted?site.layer.id==='enc_s63_test':location.pathname==='/iho';
@@ -200,7 +214,7 @@ function showWarnings(messages,viewport){
 async function get(url,v,messages){
  for(let n=0;n<5&&v===version;n++){
   const headers=messages?{'X-ENC-Warnings':'viewport'}:{};
-  const response=await fetch(url,{cache:'no-store',headers});
+  const response=await fetchChart(url,{cache:'no-store',headers});
   if(response.ok){
    if(messages){
     const list=JSON.parse(response.headers.get('X-ENC-Warnings'));
@@ -323,7 +337,7 @@ async function inspect(px,py){
    for(const [key,value] of Object.entries({...fields,REQUEST:'GetFeatureInfo',FEATURE_COUNT:16,BUFFER:18}))q.set(key,value);
    target=method+'?'+q;
   }
-  const r=await fetch(target,{cache:'no-store'});
+  const r=await fetchChart(target,{cache:'no-store'});
   if(!r.ok)throw Error('query');
   const result=await r.json(), meta=await dictionary;
   if(current!==serial)return;
@@ -337,7 +351,7 @@ let search;
 if(site?.layer.features){
  const {setupSearch}=await import('./search.js');
  search=setupSearch({
-  layer:site.layer.id,dictionary,hideDetails,lat,
+  layer:site.layer.id,dictionary,hideDetails,lat,fetchChart,
   view:()=>previous?.v===version?previous:null,
   focus:(a,b,level)=>{x=a;y=b;z=level;draw()}
  });

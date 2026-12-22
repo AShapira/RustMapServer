@@ -15,7 +15,7 @@ function paths({type,coordinates:c}){
  }
 }
 
-export function setupSearch({layer,dictionary,view,focus,hideDetails,lat}){
+export function setupSearch({layer,dictionary,view,focus,hideDetails,lat,fetchChart}){
  const toggle=$('searchToggle'),panel=$('searchPanel'),type=$('objectType'),name=$('objectName');
  const status=$('searchStatus'),list=$('matchesList'),overlay=$('matches');
  let features=[],selected=null,request,discovery;
@@ -25,7 +25,7 @@ export function setupSearch({layer,dictionary,view,focus,hideDetails,lat}){
   const {signal}=discovery=new AbortController();
   status.textContent='Loading object types…';
   try{
-   const response=await fetch('features/collections',{signal});
+   const response=await fetchChart('features/collections',{signal});
    if(!response.ok)throw Error();
    const {collections}=await response.json(),meta=await dictionary;
    if(signal.aborted)return;
@@ -132,7 +132,7 @@ export function setupSearch({layer,dictionary,view,focus,hideDetails,lat}){
   try{
    const found=[];
    for(;;){
-    const response=await fetch(endpoint+q,{signal});
+    const response=await fetchChart(endpoint+q,{signal});
     if(!response.ok)throw Error();
     const page=await response.json();
     if(signal.aborted)return;

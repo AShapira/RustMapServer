@@ -4,6 +4,11 @@ services:
     pull_policy: missing
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    environment:
+      RUSTMAP_LOG_FORMAT: json
+      RUSTMAP_LOG_LEVEL: "${RUSTMAP_LOG_LEVEL:-info}"
+      RUSTMAP_LOG_SUCCESS_PERCENT: "${RUSTMAP_LOG_SUCCESS_PERCENT:-10}"
+    stop_grace_period: 60s
     mem_limit: 2g
     memswap_limit: 2g
     ulimits:

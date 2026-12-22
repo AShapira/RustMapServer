@@ -179,7 +179,7 @@ async fn items(
     if !accepts(&headers, GEO) {
         return response(StatusCode::NOT_ACCEPTABLE, JSON, "{}");
     }
-    let Ok(worker) = rt.workers.clone().try_acquire_owned() else {
+    let Some(worker) = rt.workers.acquire().await else {
         return unavailable();
     };
     let snapshot = rt.current();
@@ -226,7 +226,7 @@ impl Search<'_> {
     }
     fn cell(&self, i: usize) -> Result<Arc<crate::chart::Cell>, Failure> {
         self.catalog.acquire(i, true).map_err(|reason| {
-            eprintln!("Chart features unavailable: {reason}");
+            tracing::error!("Chart features unavailable: {reason}");
             Failure::Unavailable
         })
     }

@@ -1,0 +1,32 @@
+# Apply before the site values. The shared chart claim must support multi-node reads.
+replicaCount: 3
+cache:
+  type: emptyDir
+  sizeLimit: 3Gi
+config:
+  cache:
+    memory_mib: 2048
+  warmup:
+    enabled: true
+  server:
+    delivery: delivery-02
+    metrics_listen: "0.0.0.0:9090"
+autoscaling:
+  enabled: true
+availability:
+  spread: true
+  disruptionBudget: true
+resources:
+  requests:
+    cpu: "2"
+    memory: 3Gi
+    ephemeral-storage: 3Gi
+  limits:
+    memory: 4Gi
+    ephemeral-storage: 4Gi
+networkPolicy:
+  enabled: true
+monitoring:
+  # Disable both resources on clusters without Prometheus Operator.
+  serviceMonitor: true
+  rules: true

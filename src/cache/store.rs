@@ -131,11 +131,11 @@ impl Store {
         };
         s.check_paths(inputs)?;
         if let Err(e) = s.dir.try_lock() {
-            eprintln!("Disk cache unavailable ({e}), using RAM");
+            tracing::warn!("Disk cache unavailable ({e}), using RAM");
             return Ok(None);
         }
         if let Err(e) = s.scan() {
-            eprintln!("Cache scan failed ({e}), using RAM");
+            tracing::warn!("Cache scan failed ({e}), using RAM");
             return Ok(None);
         }
         Ok(Some(s))
@@ -300,7 +300,7 @@ impl Store {
         };
         if let Err(e) = publish() {
             count(&WRITE_ERRORS);
-            eprintln!("Disk cache write skipped: {e}");
+            tracing::warn!("Disk cache write skipped: {e}");
             s.retry = Some(Instant::now() + Duration::from_secs(10))
         }
     }

@@ -1,0 +1,10 @@
+# Retained for existing installations. Production already includes these sizes.
+# Verify both the working set and peak memory with representative views.
+config:
+  cache:
+    memory_mib: 2048
+resources:
+  requests:
+    memory: 3Gi
+  limits:
+    memory: 4Gi

@@ -23,7 +23,7 @@ fn spans(p: &Polygon, y: f64, mid: f64) -> Vec<[f64; 2]> {
     cuts.sort_by(f64::total_cmp);
     cuts.as_chunks::<2>().0.to_vec()
 }
-fn center(m: &CellMeta) -> Option<[f64; 2]> {
+pub(super) fn center(m: &CellMeta) -> Option<[f64; 2]> {
     let [w, s, e, n] = m.bbox;
     let mid = w + (e - w).rem_euclid(360.) * 0.5;
     let mut best = None;
@@ -230,11 +230,17 @@ pub(super) fn routes(
         .route(
             "/cache",
             get(move || async move {
-                let data = cache
-                    .store(cache::Part::Index)
-                    .map(|store| json!({"mib":store.usage() as f64/1048576.,"limit":limit}))
-                    .unwrap_or(json!({}));
-                response(StatusCode::OK, JSON, data.to_string())
+                match tokio::task::spawn_blocking(move || {
+                    cache
+                        .store(cache::Part::Index)
+                        .map(|store| json!({"mib":store.usage() as f64/1048576.,"limit":limit}))
+                        .unwrap_or(json!({}))
+                })
+                .await
+                {
+                    Ok(data) => response(StatusCode::OK, JSON, data.to_string()),
+                    Err(_) => unavailable(),
+                }
             }),
         );
     Ok(router)

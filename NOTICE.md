@@ -4,7 +4,7 @@ RustMapServer is free software under the GNU General Public License, version 3 o
 
 ## Source and changes
 
-RustMapServer 0.2.0 builds on the [standalone server from geoserver-enc-plugin 0.11.0](https://github.com/AShapira/geoserver-enc-plugin/tree/01bb888540a2bdb20118c7422956ec8c88e6cf20/standalone), distributed under GPL-2.0-or-later. Changes in December 2026 include the standalone build, YAML configuration, source selection, disk caching, browser directory, viewers, S-57 object search, OGC API Features and deployment files. The imported style compiler in tools/ comes from the same project. Its default output directory was changed for this repository.
+RustMapServer 0.3.0 builds on the [standalone server from geoserver-enc-plugin 0.11.0](https://github.com/AShapira/geoserver-enc-plugin/tree/01bb888540a2bdb20118c7422956ec8c88e6cf20/standalone), distributed under GPL-2.0-or-later. Changes in December 2026 include the standalone build, YAML configuration, source selection, disk caching, browser directory, viewers, S-57 object search, OGC API Features, request scheduling, telemetry and deployment files. The imported style compiler in tools/ comes from the same project. Its default output directory was changed for this repository.
 
 The [source repository](https://github.com/AShapira/RustMapServer) includes build instructions, locked versions and style inputs. For a published image, open the [matching release](https://github.com/AShapira/RustMapServer/releases) by version for the corresponding source archive including Rust dependency sources. See [building from source](docs/source.md).
 

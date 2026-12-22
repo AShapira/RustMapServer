@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "replicaCount": {"type": "integer", "minimum": 1},
+    "terminationGracePeriodSeconds": {"type": "integer", "minimum": 3},
+    "logging": {
+      "type": "object",
+      "properties": {
+        "format": {"enum": ["json", "text"]},
+        "level": {"enum": ["error", "warn", "info", "debug", "trace"]},
+        "successPercent": {"type": "integer", "minimum": 0, "maximum": 100}
+      }
+    },
+    "autoscaling": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "minReplicas": {"type": "integer", "minimum": 1},
+        "maxReplicas": {"type": "integer", "minimum": 1},
+        "targetCPU": {"type": "integer", "minimum": 1},
+        "stabilizationSeconds": {"type": "integer", "minimum": 0, "maximum": 3600}
+      }
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "warmup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "areas": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["longitude", "latitude", "zoom"],
+                "properties": {
+                  "longitude": {"type": "number", "minimum": -180, "maximum": 180},
+                  "latitude": {"type": "number", "minimum": -85, "maximum": 85},
+                  "zoom": {"type": "integer", "minimum": 2, "maximum": 21},
+                  "layer": {"type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[A-Za-z0-9_.-]+$"}
+                }
+              }
+            }
+          }
+        },
+        "server": {
+          "type": "object",
+          "properties": {
+            "workers": {"type": "integer", "minimum": 1, "maximum": 64},
+            "queue_size": {"type": "integer", "minimum": 0, "maximum": 1024},
+            "queue_timeout_ms": {"type": "integer", "minimum": 1, "maximum": 60000},
+            "delivery": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{1,64}$"}
+          }
+        }
+      }
+    }
+  }
+}

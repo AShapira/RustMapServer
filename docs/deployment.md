@@ -1,6 +1,6 @@
 # Running RustMapServer in an air-gapped network
 
-The release image reference is `ghcr.io/ashapira/rustmapserver:0.2.0`. For a local build, run `podman build -f Containerfile -t localhost/rustmapserver:0.2.0 .` online. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
+Use the same version of the image and deployment files. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.3.0` or build the [matching source](source.md) with `podman build -f Containerfile -t localhost/rustmapserver:0.3.0 .`. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
 
 Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. File mode is independent of the legacy CLI options.
 
@@ -8,8 +8,10 @@ Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with
 | --- | --- | --- |
 | /config | config.yaml or Helm ConfigMap | Read only |
 | /charts | Original S-57 deliveries | Read only, including traversal of parent directories |
-| /cache | Dedicated persistent storage for one server | Read/write by UID 65532 |
+| /cache | Dedicated private storage per server, persistent or pod-local | Read/write by UID 65532 |
 | /opt/rustmapserver/samples/s63 | Optional test-only 5.1.zip | Read only |
+
+For the scalable profile follow the [production operations guide](operations.md), including its maintenance procedure for deployments with more than one replica.
 
 ## Configure the charts
 
@@ -51,9 +53,25 @@ After enabling search, open the OGC API Features link in the layer directory, ve
 
 Missing paths, duplicate entries within a source, malformed inputs and incomplete update chains can prevent startup. Check the named source in the logs. The server validates chains independently and never joins updates from different sources. Each source retains its own versions. **All charts** (`enc`) chooses the highest valid edition, then the highest update. Identical copies appear once. A comparable cancellation suppresses stale copies. If the top versions disagree or a cancellation cannot be ranked, the combined layer omits that cell and reports it in the logs, directory and combined viewer. Resolve the source discrepancy and restart.
 
+## Service settings
+
+YAML mode supports the following optional fields under `server`. Put them under `config.server` in Helm. Unknown keys fail startup.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `workers` | 2 | Concurrent renders, identification and feature searches, 1 through 64 |
+| `queue_size` | 8 | Maximum waiting render jobs, 0 through 1024. Zero rejects immediately. |
+| `queue_timeout_ms` | 250 | Wait for a worker, 1 through 60000 ms. Exhaustion returns HTTP 503 with `Retry-After`. |
+| `metrics_listen` | Disabled | Separate socket for Prometheus `/metrics`. The Helm Service uses `0.0.0.0:9090`. |
+| `delivery` | `auto` | Delivery identifier for logs and `X-ENC-Revision`, 1 to 64 ASCII letters, digits, dots, hyphens or underscores. |
+
+For ordinary WMTS tiles, only a cache miss that needs a new draw waits for a worker. Concurrent tile lookups are also capped at eight times the worker count. File-mode deployments attach a request ID and catalogue revision to responses. See [logging settings](operations.md#logs) for the environment variables.
+
 ## Cache
 
 The default disk limit is 2 GiB for the combined S-57 index, decoded cells and requested WMTS tiles. The cache evicts older entries to stay within the configured budget. The free-space reserve and memory budget are separate. Allow space for the reserve and filesystem overhead, for example a 4 GiB volume for this example. Use private local storage with file locking. Let the server create `s57` with mode 0700. Avoid shared writers. Check the home page and `/cache` for usage and the active limit. An empty JSON object indicates no active disk index. To run in memory, set `cache.enabled: false`. See [cache operation](cache.md).
+
+The production Helm profile sets the decoded budget to 2048 MiB and warms each replica before readiness. The image, Compose and standalone Helm defaults keep 256 MiB with warming disabled. In a mounted YAML file use top-level `warmup: {enabled: true}` to opt in, or specify `warmup.areas` for known locations. See [automatic cache warming](operations.md#automatic-cache-warming) for details.
 
 ## Optional IHO test 5.1
 

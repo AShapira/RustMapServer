@@ -1,6 +1,6 @@
 image:
   repository: artifactory.intra.example/docker-local/rustmapserver
-  tag: "0.2.0"
+  tag: "0.3.0"
   pullPolicy: IfNotPresent
 imagePullSecrets:
   - name: artifactory-pull
@@ -30,7 +30,7 @@ config:
     directory: /cache/s57
     disk_mib: 2048
     min_free_mib: 256
-    memory_mib: 256
+    # Inherit the decoded cache size from the selected profile.
   s63_sample:
     enabled: false
   sources:

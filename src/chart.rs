@@ -186,6 +186,23 @@ fn polygon_bounds(polygon: &Polygon) -> Option<[f64; 4]> {
     Some([min_x, min_y, max_x, max_y])
 }
 
+pub(crate) fn extent([w, s, e, n]: [f64; 4]) -> [f64; 4] {
+    if w > e {
+        [-180., s, 180., n]
+    } else {
+        [w, s, e, n]
+    }
+}
+
+pub(crate) fn union(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
 /// Smallest enclosing longitude arc for the union of coverage components.
 fn coverage_bounds(coverage: &[Polygon]) -> Option<[f64; 4]> {
     let mut rects: Vec<_> = coverage
@@ -242,6 +259,7 @@ pub struct Catalog {
     keys: Vec<disk::Key>,
 
     pub generation: disk::Key,
+    pub bounds: Option<[f64; 4]>,
 }
 
 impl Catalog {
@@ -263,6 +281,7 @@ impl Catalog {
             sources: vec![],
             keys: vec![],
             generation: [0; 32],
+            bounds: None,
             index: RTree::new(),
             cancelled: BTreeMap::new(),
             shared,
@@ -280,6 +299,8 @@ impl Catalog {
         {
             self.index.insert(CoverageEntry { cell, envelope });
         }
+        let rect = extent(meta.bbox);
+        self.bounds = Some(self.bounds.map_or(rect, |b| union(b, rect)));
         self.keys.push(key);
         self.metadata.push(meta);
         self.sources.push(source);
@@ -341,11 +362,21 @@ impl Catalog {
                 catalog.cancelled.insert(id, cancelled);
             }
         }
-        eprintln!("S-57 catalogue: {} active cells", catalog.metadata.len());
+        tracing::info!("S-57 catalogue: {} active cells", catalog.metadata.len());
         catalog.generation = generation.finalize().into();
         Ok(catalog)
     }
 
+    pub fn cache_usage(&self) -> (usize, usize) {
+        (
+            self.shared
+                .cache
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .used,
+            self.budget,
+        )
+    }
     pub fn cells(&self) -> &[CellMeta] {
         &self.metadata
     }
@@ -438,6 +469,7 @@ impl Catalog {
             return Ok(cell);
         }
         drop(cache);
+        disk::count(&disk::RAM_MISSES);
         let source = &self.sources[i];
         let (mut buffers, digest) = read_parts(&source.parts)?;
         if digest != source.digest {

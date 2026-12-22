@@ -27,7 +27,7 @@ jobs:
       - name: Prepare build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgdal-dev pkg-config
+          sudo apt-get install -y --no-install-recommends libgdal-dev pkg-config python3-yaml
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
           rustup override set 1.100.1
       - name: Check source without chart fixtures
@@ -37,8 +37,9 @@ jobs:
           cargo test --locked --release
       - name: Check deployment examples
         run: |
-          helm lint deploy/helm/rustmapserver
-          helm lint deploy/helm/rustmapserver -f deploy/helm/rustmapserver/values-rancher.yaml
+          sh tools/deployment-tools.sh "$RUNNER_TEMP/bin"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          /usr/bin/python3 tests/deployment.py
           helm template charts deploy/helm/rustmapserver --set config.s63_sample.enabled=true --set s63Sample.existingClaim=iho-test > /dev/null
           cd deploy/compose
           docker compose --env-file .env.example -f compose.yaml config --quiet

@@ -14,6 +14,8 @@ pub struct Config {
     #[serde(default)]
     pub cache: Cache,
     #[serde(default)]
+    pub warmup: Warmup,
+    #[serde(default)]
     pub s63_sample: Sample,
     #[serde(default, deserialize_with = "unique_sources")]
     pub sources: BTreeMap<String, Input>,
@@ -64,9 +66,62 @@ pub struct Server {
     pub features: bool,
     #[serde(default = "workers")]
     pub workers: u32,
+    #[serde(default = "queue_size")]
+    pub queue_size: u32,
+    #[serde(default = "queue_timeout")]
+    pub queue_timeout_ms: u64,
+    #[serde(default)]
+    pub metrics_listen: Option<std::net::SocketAddr>,
+    #[serde(default)]
+    pub delivery: Option<String>,
+}
+fn queue_size() -> u32 {
+    8
+}
+fn queue_timeout() -> u64 {
+    250
 }
 fn workers() -> u32 {
     2
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Warmup {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub areas: Vec<Area>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Area {
+    pub longitude: f64,
+    pub latitude: f64,
+    pub zoom: u32,
+    pub layer: Option<String>,
+}
+
+impl Warmup {
+    fn validate(&self, sources: &BTreeMap<String, Input>) -> Result<(), String> {
+        if self.areas.len() > 16 {
+            return Err("warmup.areas allows at most 16 entries".into());
+        }
+        for (i, area) in self.areas.iter().enumerate() {
+            if !(-180.0..=180.0).contains(&area.longitude)
+                || !(-85.0..=85.0).contains(&area.latitude)
+                || !(2..ogc::LAST_ZOOM).contains(&area.zoom)
+            {
+                return Err(format!("warmup.areas[{i}] requires longitude -180..180, latitude -85..85 and zoom 2..21"));
+            }
+            let layer = area.layer.as_deref().unwrap_or(ogc::OPEN);
+            if sources.is_empty() || (layer != ogc::OPEN && !sources.contains_key(layer)) {
+                return Err(format!("warmup.areas[{i}] requires an ordinary S-57 layer"));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -151,6 +206,20 @@ impl Config {
         let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut c: Self =
             serde_yaml_ng::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        c.warmup.validate(&c.sources)?;
+        if c.server.queue_size > 1024 || !(1..=60_000).contains(&c.server.queue_timeout_ms) {
+            return Err("Invalid queue_size (0..1024) or queue_timeout_ms (1..60000)".into());
+        }
+        if let Some(id) = &c.server.delivery {
+            if id.is_empty()
+                || id.len() > 64
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            {
+                return Err("server.delivery must be 1..64 ASCII letters, digits, dots, hyphens or underscores".into());
+            }
+        }
         if !(1..=64).contains(&c.server.workers)
             || !(1..=16384).contains(&c.cache.memory_mib)
             || c.cache.disk_mib == 0
@@ -228,8 +297,10 @@ mod tests {
         let c: Config = serde_yaml_ng::from_str(base).unwrap();
         assert!(c.cache.enabled);
         assert_eq!(c.cache.disk_mib, 2048);
+        assert!(!c.warmup.enabled);
         assert!(!c.s63_sample.enabled);
         for extra in [
+            "warmup: {enabled: true, area: []}",
             "cache: {enabld: false}",
             "sources:\n  a: {directory: a}\n  a: {directory: b}",
             "s63_sample: {enabled: true, path: external}",

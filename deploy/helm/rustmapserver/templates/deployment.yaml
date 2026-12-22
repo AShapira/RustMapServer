@@ -1,12 +1,10 @@
 {{- if ne .Values.config.server.listen "0.0.0.0:8080" }}
 {{- fail "config.server.listen must be 0.0.0.0:8080 for this Service" }}
 {{- end }}
-{{- if and .Values.config.cache.enabled (eq .Values.charts.existingClaim .Values.cache.existingClaim) }}
-{{- fail "Use a separate PVC for the S-57 cache" }}
-{{- end }}
+{{- include "rustmap.validate" . }}
 {{- if .Values.config.s63_sample.enabled }}
 {{- $sample := required "set s63Sample.existingClaim for IHO test 5.1" .Values.s63Sample.existingClaim }}
-{{- if or (eq $sample .Values.charts.existingClaim) (eq $sample .Values.cache.existingClaim) }}
+{{- if or (eq $sample .Values.charts.existingClaim) (and .Values.config.cache.enabled (eq .Values.cache.type "existingClaim") (eq $sample .Values.cache.existingClaim)) }}
 {{- fail "Use a separate read-only PVC for the IHO sample" }}
 {{- end }}
 {{- end }}
@@ -15,7 +13,12 @@ kind: Deployment
 metadata:
   name: {{ .Release.Name }}
 spec:
-  replicas: 1
+  {{- if eq .Values.maintenance "stopped" }}
+  replicas: 0
+  {{- else if or (not .Values.autoscaling.enabled) (eq .Values.maintenance "verify") }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  progressDeadlineSeconds: {{ add 120 (mul .Values.startup.periodSeconds .Values.startup.failureThreshold) }}
   strategy:
     type: Recreate
   selector:
@@ -30,6 +33,16 @@ spec:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
     spec:
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- if .Values.availability.spread }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "rustmap.selector" . | nindent 14 }}
+      {{- end }}
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -46,9 +59,20 @@ spec:
           image: "{{ .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ .Values.image.tag }}{{ end }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["--config", "/config/config.yaml"]
+          env:
+            - name: RUSTMAP_LOG_FORMAT
+              value: {{ .Values.logging.format | quote }}
+            - name: RUSTMAP_LOG_LEVEL
+              value: {{ .Values.logging.level | quote }}
+            - name: RUSTMAP_LOG_SUCCESS_PERCENT
+              value: {{ .Values.logging.successPercent | quote }}
           ports:
             - name: http
               containerPort: 8080
+            {{- if .Values.config.server.metrics_listen }}
+            - name: metrics
+              containerPort: 9090
+            {{- end }}
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -57,14 +81,15 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           startupProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: /readyz, port: http}
             periodSeconds: {{ .Values.startup.periodSeconds }}
             failureThreshold: {{ .Values.startup.failureThreshold }}
           readinessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: /readyz, port: http}
             periodSeconds: 5
           livenessProbe:
-            tcpSocket: {port: http}
+            httpGet: {path: /livez, port: http}
+            timeoutSeconds: 5
             periodSeconds: 20
           volumeMounts:
             - {name: config, mountPath: /config, readOnly: true}
@@ -91,6 +116,11 @@ spec:
             readOnly: true
         {{- if .Values.config.cache.enabled }}
         - name: cache
+          {{- if eq .Values.cache.type "emptyDir" }}
+          emptyDir:
+            sizeLimit: {{ required "set cache.sizeLimit" .Values.cache.sizeLimit }}
+          {{- else }}
           persistentVolumeClaim:
             claimName: {{ required "set cache.existingClaim" .Values.cache.existingClaim }}
+          {{- end }}
         {{- end }}

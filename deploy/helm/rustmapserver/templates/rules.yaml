@@ -1,0 +1,74 @@
+{{- if and .Values.monitoring.rules (eq .Values.maintenance "normal") }}
+{{- $a := .Values.monitoring.alerts }}
+{{- $app := printf "namespace=%q,rustmap_release=%q" .Release.Namespace .Release.Name }}
+{{- $containers := printf "namespace=%q,pod=~%q,container=\"rustmapserver\"" .Release.Namespace (printf "%s-[a-z0-9]+-[a-z0-9]+" .Release.Name) }}
+{{- $deployment := printf "namespace=%q,deployment=%q" .Release.Namespace .Release.Name }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}
+  {{- with .Values.monitoring.labels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  groups:
+    - name: {{ .Release.Name }}.rustmapserver
+      rules:
+        - alert: RustMapUnavailable
+          expr: kube_deployment_status_replicas_available{ {{ $deployment }} } == 0 or absent(kube_deployment_status_replicas_available{ {{ $deployment }} })
+          for: {{ $a.duration }}
+          labels: {severity: critical, rustmap_release: {{ .Release.Name | quote }}}
+          annotations: {summary: "No available map replicas or missing deployment metrics"}
+        - alert: RustMapScrapeMissing
+          expr: absent(rustmap_delivery_info{ {{ $app }} })
+          for: {{ $a.duration }}
+          labels: {severity: warning, rustmap_release: {{ .Release.Name | quote }}}
+          annotations: {summary: "No application metrics. Check scrape discovery and network policy."}
+        - alert: RustMapErrors
+          expr: >-
+            sum(rate(rustmap_http_requests_total{ {{ $app }},operation!="probe",status=~"5.."}[5m]))
+            / sum(rate(rustmap_http_requests_total{ {{ $app }},operation!="probe"}[5m])) > {{ $a.errorRatio }}
+          for: {{ $a.duration }}
+          labels: {severity: critical, namespace: {{ .Release.Namespace | quote }}, rustmap_release: {{ .Release.Name | quote }}}
+          annotations: {summary: "High server error rate. Check render rejections and chart errors."}
+        - alert: RustMapRenderSaturated
+          expr: >-
+            (rustmap_render_busy{ {{ $app }} } / rustmap_render_workers{ {{ $app }} } > {{ $a.workerRatio }})
+            or (rate(rustmap_render_rejections_total{ {{ $app }} }[5m]) > 0)
+            or (rate(rustmap_tile_rejections_total{ {{ $app }} }[5m]) > 0)
+          for: {{ $a.duration }}
+          labels: {severity: warning}
+          annotations: {summary: "Render capacity exhausted. Check scale and cache misses."}
+        {{- if .Values.autoscaling.enabled }}
+        - alert: RustMapAtMaxReplicas
+          expr: kube_horizontalpodautoscaler_status_current_replicas{namespace="{{ .Release.Namespace }}",horizontalpodautoscaler="{{ .Release.Name }}"} >= {{ .Values.autoscaling.maxReplicas }}
+          for: {{ $a.duration }}
+          labels: {severity: warning, rustmap_release: {{ .Release.Name | quote }}}
+          annotations: {summary: "Autoscaler at its configured maximum"}
+        {{- end }}
+        - alert: RustMapMemoryPressure
+          expr: >-
+            max by(namespace,pod) (container_memory_working_set_bytes{ {{ $containers }} })
+            / max by(namespace,pod) (kube_pod_container_resource_limits{ {{ $containers }},resource="memory"})
+            > {{ $a.memoryRatio }}
+          for: {{ $a.duration }}
+          labels: {severity: warning, rustmap_release: {{ .Release.Name | quote }}}
+          annotations: {summary: "Memory close to the pod limit"}
+        - alert: RustMapCachePressure
+          expr: >-
+            ((rustmap_cache_disk_bytes{ {{ $app }} } / rustmap_cache_disk_limit_bytes{ {{ $app }} } > {{ $a.storageRatio }})
+            and on(namespace,pod) (increase(rustmap_cache_events_total{ {{ $app }},event="skips"}[5m]) > 0))
+            or ((rustmap_cache_disk_limit_bytes{ {{ $app }} } > 0) and (rustmap_cache_disk_active{ {{ $app }} } == 0))
+            or (increase(rustmap_cache_events_total{ {{ $app }},event=~"write_errors|corrupt|skips"}[5m]) >= 3)
+          for: {{ $a.duration }}
+          labels: {severity: warning}
+          annotations: {summary: "Check cache permissions, free space and write failures"}
+        - alert: RustMapContainerFailure
+          expr: >-
+            (increase(kube_pod_container_status_restarts_total{ {{ $containers }} }[10m]) >= {{ $a.restarts }})
+            or ((kube_pod_container_status_last_terminated_reason{ {{ $containers }},reason="OOMKilled"} == 1)
+            and on(namespace,pod) (increase(kube_pod_container_status_restarts_total{ {{ $containers }} }[10m]) > 0))
+          labels: {severity: critical, rustmap_release: {{ .Release.Name | quote }}}
+          annotations: {summary: "Map container killed for memory use or restarting repeatedly"}
+{{- end }}
