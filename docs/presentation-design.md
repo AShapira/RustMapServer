@@ -1,6 +1,8 @@
 # ENC presentation design
 
-**Scope** — Configurable portrayal of the installed S-57 charts in a shore GIS. The viewer, command-line service, file-mode service, WMS, WMTS and pixel inspection share one settings model. The feature service retains the underlying public records. The viewer remains marked **Not for navigation**. This work does not establish ECDIS, S-52 or OGC conformance.
+RustMapServer draws installed S-57 charts for onshore GIS and chart review. The viewer, WMS, WMTS and pixel inspection share one settings model. The feature service returns the underlying public records.
+
+**RustMapServer is not an ECDIS.** The standards below inform the display choices. Terms such as *Standard Display* and *safety contour* describe how the server draws the chart. They imply no certification, route monitoring or assessment of safe passage.
 
 [Viewer guide](presentation.md) · [Complete API contract](presentation-api.md) · [Deployment](deployment.md) · [Verification](offline-checks.md)
 
@@ -132,4 +134,4 @@ WMS draws each view. Mixed and protected charts bypass persistent chart and imag
 | [Live tests](../tests/live.py) | Service authentication, known soundings, protected transfers, warning pixels and tile boundaries |
 | [Reference scenes](../src/render/reference_tests.rs) | Seven Standard Display image regressions and seven comparisons against separately recorded OpenCPN and plugin scenes with explicit settings |
 
-Run the fixtures and inspect [recorded checks](offline-checks.md) before accepting a new catalogue or renderer. Remaining limitations include incomplete conditional procedures in the source tables, approximate group mappings and text formatting, collisions, differing cell contours, vertex-based danger context, scale boundaries drawn at coverage limits, incomplete seasonal pairs and latest-increment review only. Results depend on chart completeness. Independent ECDIS type approval, full Presentation Library validation and site-scale performance acceptance require separate work.
+Run the fixtures and inspect [recorded checks](offline-checks.md) before accepting a new catalogue or renderer. Remaining limitations include incomplete conditional procedures in the source tables, approximate group mappings and text formatting, collisions, differing cell contours, vertex-based danger context, scale boundaries drawn at coverage limits, incomplete seasonal pairs and latest-increment review only. Results depend on chart completeness. The image comparisons measure rendering changes on the recorded scenes. They do not establish S-52 or OGC conformance. Test capacity separately with the intended site workload.

@@ -1,8 +1,8 @@
 # Running RustMapServer in an air-gapped network
 
-Use the same version of the image and deployment files. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.5.0` or build the [matching source](source.md) with `podman build -f Containerfile -t localhost/rustmapserver:0.5.0 .`. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
+Use the same version of the image and deployment files for your onshore GIS. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.5.0` or [build the matching image](source.md#build-and-audit-the-image). Mirror it in your internal registry along with NGINX if you use Compose. The viewer, chart symbols, fonts and GDAL data are bundled. The site supplies the S-57 charts. No external map services or package downloads are needed at runtime.
 
-Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. File mode is independent of the legacy CLI options.
+Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. For single-layer use without YAML, see the [command-line guide](command-line.md).
 
 | Mount | Contents | Access |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ For the scalable profile follow the [production operations guide](operations.md)
 
 ## Configure the charts
 
-The image default scans all of `/charts` as `local`, enables WMTS, advertises HTTP loopback on port 8080 and leaves the sample off. The deployment examples also leave the sample off. Change the public URL to the browser-facing address, including the external port if needed. It determines the links advertised to GIS clients. The examples serve the site at the host root.
+The [default configuration](../deploy/image/config.yaml) scans `/charts` as `local`, enables WMTS and object search, and advertises HTTP loopback on port 8080. To customize the image, mount your YAML file read-only at `/config/config.yaml`. Change the public URL to the browser-facing address, including the external port if needed. It determines the links advertised to GIS clients. The examples serve the site at the host root.
 
 ```yaml
 server:
@@ -43,17 +43,19 @@ s63_sample:
 
 Remove any source you do not supply. Each key becomes a layer ID, with an optional display title. Use up to 96 ASCII letters, digits, dots, underscores or hyphens. The names `enc` and `enc_s63_test` are reserved. Each source takes exactly one path under `charts_root` (default `/charts`). Relative paths resolve from that root. Extract exchanges before mounting.
 
-[Object search](../README.md#search-chart-objects) and read-only OGC API Features at `/features/` are enabled by default. **Clients can download the geometries and attributes of every ordinary S-57 source.** The IHO test layer stays excluded. For a map-only site, set `server.features: false` in YAML or `config.server.features: false` in Helm and restart. An explicit false in older configurations continues to disable both features.
-
-To verify search, open the OGC API Features link in the layer directory, verify that its links use the configured public URL and open a collection in a GIS client. In the viewer, zoom to level 10 or closer and search for a known class. Select a match and verify its highlight in both map modes when WMTS is enabled. To disable vector access, turn the setting off and restart.
-
 * **catalog** reads the binary cell files listed in CATALOG.031. Preserve its relative paths and filename case. Unlisted files are ignored.
 * **directory** scans subdirectories for base cells and updates. Keep one delivery of a given cell per source. Put competing versions in separate sources.
 * **cell** reads a single eight-character .000 base with matching numbered updates alongside it. Other cells in the folder stay out of this layer.
 
 Missing paths, duplicate entries within a source, malformed inputs and incomplete update chains can prevent startup. Check the named source in the logs. The server validates chains independently. Updates and cancellations apply only within their source.
 
-**Migrating to 0.4.0** — YAML mode no longer creates “All charts” (`enc`). Refresh capabilities and use the configured source ID wherever a layer is required. For the example above, choose `noaa` in WMS or WMTS, open `/viewer?layer=noaa` and use `noaa.BOYLAT` for buoy features. For the image default, use `local`. Specify `layer` on each configured warm-up area if you have multiple S-57 sources. The legacy CLI retains its single `enc` layer.
+Use the configured source ID wherever a layer is required. For the example above, choose `noaa` in WMS or WMTS, open `/viewer?layer=noaa` and use `noaa.BOYLAT` for buoy features. The default image uses `local`. Specify `layer` on each configured warm-up area if you have multiple S-57 sources.
+
+## Feature access
+
+[Object search](services.md#search-chart-objects) and read-only OGC API Features at `/features/` are enabled by default. **Clients can download the full geometries and public attributes of every S-57 source.** The IHO test layer stays excluded. To disable search and vector downloads, set `features: false` under `server` in YAML or `config.server` in Helm and restart. Map and tile clients can still inspect individual objects with `GetFeatureInfo`.
+
+To test access, follow the OGC API Features link in the layer directory and check that its URLs use the configured public address. Open a collection in your GIS client. In the viewer, zoom to level 10 or closer, search for a known class and check the highlight in each enabled map mode.
 
 ## Service settings
 
@@ -61,6 +63,7 @@ YAML mode supports the following optional fields under `server`. Put them under 
 
 | Field | Default | Meaning |
 |---|---|---|
+| `wmts` | false | Serve WMTS tiles. The bundled image and deployment examples explicitly enable it. |
 | `features` | true | Enable the viewer search control and OGC API Features for S-57 sources. |
 | `workers` | 2 | Concurrent renders, identification and feature searches, 1 through 64 |
 | `queue_size` | 8 | Maximum waiting render jobs, 0 through 1024. Zero rejects immediately. |
@@ -103,7 +106,7 @@ python3 tools/sample.py 5.1.zip /fixtures/S-63_EN_Appendix_1_Test_Data_Set_v1.5.
 
 The tool checks the source checksum and extracts the test subset. The expected SHA-256 for `5.1.zip` is `14329b5a82525c9cc17d42160a7be40278ac933bbf20ae0498961a1d7b381a56`. Mount its directory read-only at `/opt/rustmapserver/samples/s63` using the [Compose override](../deploy/compose/README.md#optional-iho-test-51) or [Helm claim](../deploy/helm/rustmapserver/README.md#optional-iho-test-51). Set `s63_sample.enabled: true` and recreate the workload. The server checks the exact mounted bytes before exposing `enc_s63_test` without a login. If the file is missing or changed, the server warns and continues serving valid S-57 sources. The normal deployment needs no sample or external authentication service.
 
-Keep the sample for application testing only. The two Norwegian cells show the expected expired test permit warning SSE 25. **Never use them for navigation.** See the [IHO test-use notice](../deploy/image/IHO-TEST-NOTICE.txt). Disable the sample after testing and follow the notice for retention of test copies. The switch cannot load purchased charts. The separate CLI protected importer still requires its access policy. Protected and mixed responses stay out of the S-57 disk cache. Disable response caching and disk buffering at the proxy, prevent swap and core dumps, and restrict site access to the intended audience.
+Keep the sample for application testing only. The two Norwegian cells show the expected expired test permit warning SSE 25. **Never use them for navigation.** See the [IHO test-use notice](../deploy/image/IHO-TEST-NOTICE.txt). Disable the sample after testing and follow the notice for retention of test copies. The switch cannot load purchased charts. The [command-line test importer](command-line.md#iho-test-exchanges-and-access) requires its own access policy. Protected and mixed responses stay out of the S-57 disk cache. Disable response caching and disk buffering at the proxy, prevent swap and core dumps, and restrict site access to the intended audience.
 
 ## Verify and update
 

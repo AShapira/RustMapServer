@@ -2,7 +2,7 @@
 
 Chart explorer shows how to discover and display RustMapServer charts from a separate web application. It reads WMS 1.3.0 GetCapabilities for layer names, titles, extents and styles. If WMTS 1.0.0 advertises the same layer on the WebMercatorQuad grid, you can switch between maps and tiles.
 
-**For testing only. Do not use for navigation.**
+**For onshore testing only. Do not use for navigation.**
 
 ## Run locally
 
@@ -27,7 +27,7 @@ Use the base URL including any reverse proxy prefix. Omit the final `/wms` or `/
 1. Compare the layer list with the named layers in [WMS GetCapabilities](http://127.0.0.1:8792/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities). Use the refresh button to repeat discovery.
 2. Select a layer and a view. Drag to pan, scroll or use **+** and **−** to zoom, and press **Home** with the map focused to restore the selected view.
 3. Click a chart object. The first GetFeatureInfo result shows the source layer, cell and object class. This works independently of the optional OGC API Features service.
-4. Switch to **WMTS** when available and check the same location. The style menu lists the palettes the active service advertises.
+4. Switch to **WMTS** when available and check the same location. The style menu lists the palettes and [named presentation profiles](../../docs/presentation-api.md#request-precedence) the active service advertises.
 
 An advertised extent can contain gaps, and detailed charts may disappear at small scales. The optional `bookmarks` in `map.js` supply starting views for some datasets. Each entry uses `[label, longitude, latitude, zoom]`. For layers without a matching bookmark, the client tries progressively closer views around the extent center. If the chart is still blank, choose **Layer extent** and zoom into a covered area, or add a bookmark for your data.
 

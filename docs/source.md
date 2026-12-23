@@ -1,10 +1,18 @@
 # Source for RustMapServer releases
 
-The corresponding source archive for 0.5.0 is `RustMapServer-0.5.0-source.tar.gz`. It contains the project, locked Rust crates and Cargo source configuration, plus the GDAL and PROJ source tarballs under `native-sources/`. Automatic GitHub downloads contain only the Git tree. See the [release list](https://github.com/AShapira/RustMapServer/releases) for published versions.
+Use the [0.5.0 source tag](https://github.com/AShapira/RustMapServer/tree/0.5.0) to build the code used for the published image. The Git tree contains `Cargo.lock`. Fetch the locked crates on a connected machine before building offline.
+
+```sh
+git clone --branch 0.5.0 --depth 1 https://github.com/AShapira/RustMapServer.git
+cd RustMapServer
+cargo fetch --locked
+```
+
+For an air-gapped deployment, you can [mirror the published image](deployment.md) instead of building at the site.
 
 ## Build the server
 
-Use Rust 1.100.1, a C linker, pkg-config and GDAL development files with the S-57 driver. From the expanded source archive run the following commands. For an ordinary Git checkout first fetch the locked dependencies online with `cargo fetch --locked`.
+The release checks use Rust 1.100.1. Install a C linker, pkg-config and GDAL development files with the S-57 driver. From the project root, run the following commands after fetching dependencies.
 
 ```sh
 cargo build --release --offline --locked
@@ -12,6 +20,8 @@ cargo test --release --offline --locked
 target/release/enc-server --version
 python3 tools/notices.py target/third-party
 ```
+
+For a local server, follow the [command-line guide](command-line.md). See the [verification guide](offline-checks.md#repeat-from-a-source-checkout) for chart-based tests.
 
 ## Build and audit the image
 

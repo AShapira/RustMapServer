@@ -1,6 +1,8 @@
 # Chart settings
 
-Use **Chart settings** in the top right of a layer viewer. On a small screen, look for the sliders icon beside the colour palette. The controls work with both WMS and WMTS. **Not for navigation.** This viewer is intended for shore GIS and chart review.
+Use the viewer for onshore chart review. **Do not use it for navigation.** The viewer provides no route checks, vessel clearance calculations or alarms.
+
+Open a layer and choose **Chart settings** at the top right. On small screens, look for the sliders icon beside the colour palette. The same controls work with WMS and WMTS.
 
 ![Quick settings open beside a NOAA chart of Long Island, with the Standard profile selected](images/chart-settings.png)
 
@@ -57,6 +59,6 @@ Zoom in first. Chart selection and the object's minimum display scale can both l
 
 **Base** rows are protected. **Mixed rules** means the same class has different treatment depending on geometry, attributes or safety context. Hiding a class leaves protected objects visible. The drying line is separate from additional depth contours. Survey quality depends on encoded zones of confidence. Turning on information and document marks identifies references without opening any external files.
 
-Clicking the map checks eligible geometry near that pixel. **Search objects** queries the underlying public S-57 data, so it can find an object hidden by display settings. The latest correction overlay has no separate pick targets. A removed object is absent from the installed data.
+Clicking the map checks eligible geometry near that pixel. [**Search objects**](services.md#search-chart-objects) queries the underlying public S-57 data, so it can find an object hidden by display settings. The latest correction overlay has no separate pick targets. A removed object is absent from the installed data.
 
 See the [API and configuration reference](presentation-api.md) for every field and the [design notes](presentation-design.md) for chart interpretation and limitations.

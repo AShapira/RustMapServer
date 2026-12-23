@@ -1,12 +1,22 @@
 # Air-gapped deployment verification
 
+## Published image 0.5.0
+
+The [tag workflow](https://github.com/AShapira/RustMapServer/actions/runs/51268713953) published `ghcr.io/ashapira/rustmapserver:0.5.0` for Linux amd64 on 23 December 2026. The registry image ID matched the scanned software inventory and the revision matched [commit 0a3c80f](https://github.com/AShapira/RustMapServer/commit/0a3c80f983ca79ed13accce19b5b0195935aa6ef).
+
+```text
+ghcr.io/ashapira/rustmapserver@sha256:68c19bcdef5dba49d2778ece760730fbf28c606c7b965ecafcfe74caa6ef2475
+```
+
+The [image and software inventory scans](https://github.com/AShapira/RustMapServer/actions/runs/51268713953/artifacts/17637300301) reported the same Medium finding, [CVE-2026-152923](https://www.cve.org/CVERecord?id=2026-152923) in `sqlite-libs` 3.54.1-r1. Neither scan reported High or Critical findings. These results apply to Grype 0.124.0 with its 22 December 2026 database. [Repeat the scan](source.md#build-and-audit-the-image) with an updated database before deployment.
+
 ## ENC presentation
 
 The 0.5.0 candidate passed all 55 Rust tests, including the external chart fixtures, and the locked offline release build, formatting and Clippy checks. Regenerating the style library reproduced the checked-in ZIP byte for byte. The configured HTTP and Chromium checks covered source-specific data, presentation discovery, profiles, concurrent settings, disk eligibility, display and pick agreement, mobile controls, persistence, reset and WMS-only operation. Helm rendering, schema rejection, Kubeconform and Prometheus rule checks passed. See the [design and test matrix](presentation-design.md#verification-and-limits).
 
 The [seven Standard Display baselines](../tests/fixtures/portrayal/standard) use NOAA US5NY1BH, US5CA1CK and US5CA6EE. The scene comparison uses a 12-level tolerance per RGB channel and the recorded crop. Standard Display must exceed 99.5% agreement with its own stored images. For the separately recorded application comparisons, the test explicitly selects all objects, all text, four shades, 2/5/10 m cutoffs and a 5 m safety depth. Agreement ranged from 79.928% to 95.786% against OpenCPN and 84.596% to 97.029% against the plugin. All original comparison thresholds passed.
 
-To review intentional image changes, create an empty directory outside the fixtures and set `ENC_CAPTURE_DIR` to it for the ignored `recorded_noaa_reference_scenes` test. Inspect the candidate images, replace only the intended Standard Display baselines and rerun with the variable unset. The [test instructions](../README.md#verification) list the chart environment variables.
+To review intentional image changes, create an empty directory outside the fixtures and set `ENC_CAPTURE_DIR` to it for the ignored `recorded_noaa_reference_scenes` test. Inspect the candidate images, replace only the intended Standard Display baselines and rerun with the variable unset. The [test instructions](#repeat-from-a-source-checkout) list the chart environment variables.
 
 ### Local latency sample
 
@@ -75,7 +85,7 @@ The YAML deployment passed all 40 Rust tests with fixtures, the configured HTTP 
 
 GDAL's OAPIF driver discovered 80 collections across one named source and `enc` on US5NY1BH. A bounding-box query with two features per page returned A34 and subsequent buoy records. The OGC API Features 1.0 executable test suite 1.9 reported 203 passes, zero failures and 94 skips. Skips covered optional totals and timestamps, boxes with no results and the unadvertised CRS extension. This was a local interoperability check. No certification was requested.
 
-With 7,114 active NOAA cells, one named catalogue plus `enc`, and disk caching off, the release binary exposed 272 collections. On RHEL 10 in WSL, startup took 21.00 s and resident memory at readiness was 97.7 MiB. The baseline at `614f0b9` took 20.75 s and used 94.1 MiB. These are individual runs with warm filesystem caches. The [A34 viewport query](../README.md#search-chart-objects) with a limit of 26 took 199 ms on an empty decoded-cell cache and a median 0.59 ms over ten repeats. A concurrent 768 × 640 WMS render and search took 87 ms and 0.91 ms respectively.
+With 7,114 active NOAA cells, one named catalogue plus `enc`, and disk caching off, the release binary exposed 272 collections. On RHEL 10 in WSL, startup took 21.00 s and resident memory at readiness was 97.7 MiB. The baseline at `614f0b9` took 20.75 s and used 94.1 MiB. These are individual runs with warm filesystem caches. The [A34 viewport query](services.md#search-chart-objects) with a limit of 26 took 199 ms on an empty decoded-cell cache and a median 0.59 ms over ten repeats. A concurrent 768 × 640 WMS render and search took 87 ms and 0.91 ms respectively.
 
 ## 0.1.1 candidate, 21 December 2026
 
@@ -115,12 +125,36 @@ The Compose fixture used local images, loopback HTTPS on port 19863, an isolated
 
 ## Repeat from a source checkout
 
-Build the release binary first. For the HTTP regression, provide a fixture directory containing the folders US5NY1AI (edition 5, base plus update 1), US5NY1BH (edition 5, base) and the CATALOG.031 from the US5NY1BH delivery. Use the original published IHO ZIP. The browser option requires Python Playwright and an installed Chromium. Omit it for standard-library HTTP checks.
+[Build the release binary](source.md#build-the-server) first. The default Rust suite needs no chart files. For the full suite, put NOAA cells US5NY1AI (edition 5 with update 1), US5NY1BH (edition 5 base), US5CA1CK and US5CA6EE under `/fixtures/ENC_ROOT`. Include the `CATALOG.031` from the US5NY1BH delivery. The [portrayal fixtures](../tests/fixtures/portrayal) contain the scene definitions and images. Supply the original IHO Appendix 1 v1.5 ZIP separately.
+
+```sh
+cargo test --release --locked
+
+ENC_S57_TEST_ROOT=/fixtures/ENC_ROOT/US5NY1AI \
+IHO_S63_TEST_ARCHIVE=/fixtures/S-63_EN_Appendix_1_Test_Data_Set_v1.5.zip \
+ENC_REFERENCE_EXCHANGES=/fixtures/ENC_ROOT \
+cargo test --release --locked -- --include-ignored
+```
+
+### HTTP and browser checks
+
+The configured test starts its own server. The viewer test targets an existing site. Browser checks require Python Playwright and an installed Chromium. Omit `--browser` from the configured test to run only the HTTP checks.
 
 ```sh
 python3 tools/sample.py /tmp/iho51.zip /fixtures/S-63_EN_Appendix_1_Test_Data_Set_v1.5.zip
 python3 tests/configured.py --noaa /fixtures/ENC_ROOT --asset /tmp/iho51.zip --browser
 python3 tests/viewer.py https://charts.intra.example:8443/
+```
+
+### Command-line regression
+
+The live test checks authorization, updates, restarts and axis order. On Linux, `--hardened` exercises filesystem restrictions inside a scope with swap disabled. The optional `--check-pixels` uses Pillow to check warning banners and compare adjacent tiles with WMS. Repeat with `--cached` to exercise disk caching.
+
+```sh
+systemd-run --user --scope --quiet -p MemorySwapMax=0 \
+  python3 tests/live.py --server target/release/enc-server \
+  --noaa /fixtures/ENC_ROOT/US5NY1AI --iho /fixtures/S-63_EN_Appendix_1_Test_Data_Set_v1.5.zip \
+  --hardened --check-pixels
 ```
 
 ## Site acceptance still required

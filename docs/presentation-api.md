@@ -1,6 +1,6 @@
 # ENC presentation API
 
-The same settings apply to WMS 1.1.1 and 1.3.0 `GetMap`, WMTS 1.0.0 `GetTile` and each service's `GetFeatureInfo`. These `ENC_` query parameters and the discovery resource are RustMapServer extensions. Existing layer access checks and protected test-data notices apply to every style.
+These settings control onshore chart display. Safety contour and safety depth are visual thresholds only. The same settings apply to WMS 1.1.1 and 1.3.0 `GetMap`, WMTS 1.0.0 `GetTile` and each service's `GetFeatureInfo`. These `ENC_` query parameters and the discovery resource are RustMapServer extensions. Existing layer access checks and protected test-data notices apply to every style.
 
 ## Discover the available choices
 

@@ -1,10 +1,10 @@
 # S-57 disk cache
 
-The Linux server can reuse S-57 data across restarts. In [YAML mode](deployment.md), disk caching defaults to enabled. Mount a private volume at `/cache`. A single-instance deployment can reuse a persistent volume. The [scalable Helm profile](operations.md) uses a separate disposable volume in each pod. The server creates `/cache/s57` and uses `cache.disk_mib` (2048), `cache.min_free_mib` (256) and a separate `cache.memory_mib` (256 for standalone installations, 2048 for production). Production replicas [warm their own caches before readiness](operations.md#automatic-cache-warming). The CLI flags below apply to legacy mode, which defaults to memory only. Original charts remain read-only in either mode. No offline conversion or tile seeding is required.
+The Linux server can reuse S-57 data across restarts. In [YAML mode](deployment.md), disk caching defaults to enabled. Mount a private volume at `/cache`. A single-instance deployment can reuse a persistent volume. The [scalable Helm profile](operations.md) uses a separate disposable volume in each pod. The server creates `/cache/s57` and uses `cache.disk_mib` (2048), `cache.min_free_mib` (256) and a separate `cache.memory_mib` (256 for standalone installations, 2048 for production). Production replicas [warm their own caches before readiness](operations.md#automatic-cache-warming). The [command-line server](command-line.md) defaults to memory only. Original charts remain read-only in either mode. No offline conversion or tile seeding is required.
 
 ## Run locally
 
-Build the locked release as described in [the README](../README.md). Pick a new private directory on a local filesystem, outside chart, permit and ACL paths. The first command creates a fresh directory in your home folder. Record the path and reuse it on subsequent starts.
+[Build the release binary](source.md#build-the-server). Pick a new private directory on a local filesystem, outside chart, permit and ACL paths. The first command creates a fresh directory in your home folder. Record the path and reuse it on subsequent starts.
 
 ```sh
 cache=$(mktemp -d "$HOME/enc-s57.XXXXXXXX")
@@ -111,4 +111,4 @@ python3 tests/cache_load.py --work "$work" --original /path/to/uncached/enc-serv
 python3 tests/cache_load.py --work "$work" --original /path/to/uncached/enc-server --warm
 ```
 
-For hardened HTTP checks add `--cached` to the README live test. The harness creates a temporary private store and grants the child write access there only. Repeat without `--cached` for strict mode.
+For hardened HTTP checks add `--cached` to the [command-line regression](offline-checks.md#command-line-regression). The harness creates a temporary private store and grants the child write access there only. Repeat without `--cached` for strict mode.

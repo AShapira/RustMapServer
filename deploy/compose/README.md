@@ -2,7 +2,7 @@
 
 **Chart display in 0.5.0** — Standard Display starts with two water shades, a 30 m safety contour and spot soundings off. Configure [presentation profiles](../../docs/presentation-api.md#configure-the-server) under `presentation`.
 
-**Upgrading to 0.4.0** — Use [named S-57 layers](../../docs/deployment.md#configure-the-charts) in place of the combined `enc` layer. Search and OGC API Features allow clients to download vector data by default. Set `server.features: false` to disable them.
+Each [configured S-57 source](../../docs/deployment.md#configure-the-charts) has its own layer ID. Object search and vector downloads are enabled by default. Set `features: false` under `server` to disable both.
 
 Run these commands from the directory containing `compose.yaml` in PowerShell. Use a running Linux Podman machine with Compose installed. The deployment uses internal images only. Have the machine trust your internal registry CA and log in to Artifactory if required.
 
