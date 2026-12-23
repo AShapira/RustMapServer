@@ -1,11 +1,11 @@
 # Operating RustMapServer
 
-Use the 0.3.0 chart with the matching image `ghcr.io/ashapira/rustmapserver:0.3.0`. Mirror the tested image and packaged chart to the site, pin the image digest and retain the last working values and data. The [single-server Podman instructions](../deploy/compose/README.md) and [single-replica Helm instructions](../deploy/helm/rustmapserver/README.md) still apply. Use the procedure below for multiple replicas.
+Use the 0.4.0 chart with the matching image `ghcr.io/ashapira/rustmapserver:0.4.0`. Mirror the tested image and packaged chart to the site, pin the image digest and retain the last working values and data. The [single-server Podman instructions](../deploy/compose/README.md) and [single-replica Helm instructions](../deploy/helm/rustmapserver/README.md) still apply. Use the procedure below for multiple replicas.
 
 ## Before installation
 
 - Confirm the chart PVC supports concurrent reads from all target nodes, for example ROX or RWX. The pod always mounts it read-only. Check UID 65532 traversal, I/O bandwidth and available space. Every new pod scans the delivery at startup. Use explicit versioned paths. A recursive scan of the entire PVC would include staged deliveries.
-- Provide an ingress with TLS, authentication or equivalent site access controls. Only approved users should reach the application. Use the browser-facing HTTPS origin as `config.server.public_url`. Keep Features disabled unless bulk vector access is approved. Keep the optional IHO sample out of production.
+- Provide an ingress with TLS, authentication or equivalent site access controls. Only approved users should reach the application. Use the browser-facing HTTPS origin as `config.server.public_url`. Object search and bulk vector access are enabled by default. Set `config.server.features: false` if users may not download S-57 data. Keep the optional IHO sample out of production.
 - Disable proxy caching, disk buffering, automatic retry storms and query-string logging. Preserve `X-ENC-Revision`, `X-Request-Id`, `X-ENC-Warnings` and `Retry-After`. Start with an 8 KiB request-line limit, 30 s upstream timeout and a short connect timeout. Size rate limits per authenticated client using measured traffic. Allow four concurrent tile requests per viewer and avoid grouping clients behind one shared proxy IP. Test failure and recovery with the actual ingress. Where supported, allow at most one upstream failover for idempotent GETs on connection failure, timeout or 502. Exclude render overload responses from immediate proxy retries.
 - Verify Metrics Server with `kubectl top pods -n maps`. Confirm Prometheus Operator, kube-state-metrics and kubelet container metrics are available. Provide a CNI enforcing NetworkPolicy and adjust both peer selectors for the site. Verify the labels of the ingress controller and the actual Prometheus pods. Network policies are additive. Test access from allowed and unrelated pods.
 - Budget capacity for 3 to 12 replicas. Each requests two CPUs, 3 GiB RAM and 3 GiB ephemeral storage. Limits are 4 GiB RAM and 4 GiB ephemeral storage with no CPU limit. At the maximum the scheduler needs 24 CPUs, 36 GiB RAM and 36 GiB ephemeral storage before other workloads. Leave headroom for actual memory usage, logs and node pressure. Arrange capacity across nodes. Hostname spreading is best effort.
@@ -15,18 +15,18 @@ Use the 0.3.0 chart with the matching image `ghcr.io/ashapira/rustmapserver:0.3.
 
 The [production profile](../deploy/helm/rustmapserver/values-production.yaml) includes the large-catalogue settings and enables warming on every startup, including autoscaling and restarts. Three pods request 9 GiB of RAM. Twelve can consume up to 48 GiB. Remove any old `config.cache.memory_mib: 256` override from existing site files to inherit the production size. The former `values-large-catalog.yaml` overlay is redundant. Check the [local measurements](offline-checks.md) and size the deployment for your working set.
 
-With an empty `config.warmup.areas` list, the server samples up to twelve covered centres across the combined S-57 catalogue in cell ID order at zooms 14 and 15. This is a starting point for an unknown workload. For predictable traffic, specify the actual busy areas in the site file. This list replaces the sample. Use the [ten-area NOAA example](../deploy/helm/rustmapserver/values-noaa-warmup.yaml) only with matching coverage.
+With an empty `config.warmup.areas` list, the server samples up to twelve covered centres at zooms 14 and 15. It takes turns across named S-57 sources in ID order, sampling covered cells from evenly spaced groups in each source. This is a starting point for an unknown workload. For predictable traffic, specify the actual busy areas in the site file. This list replaces the sample. Use the [ten-area NOAA example](../deploy/helm/rustmapserver/values-noaa-warmup.yaml) only with matching coverage.
 
 ```yaml
 config:
   warmup:
     enabled: true
     areas:
-      - {longitude: -74.00, latitude: 40.67, zoom: 14}
+      - {longitude: -74.00, latitude: 40.67, zoom: 14, layer: noaa}
       - {longitude: -122.435, latitude: 37.81, zoom: 14, layer: noaa}
 ```
 
-Supply up to 16 centres in degrees, with longitude from −180 to 180, latitude from −85 to 85 and an integer zoom from 2 to 21. Each entry uses `enc` by default or a named S-57 layer. Tile keys are layer-specific. The IHO sample never participates. With only the sample configured, automatic warming is skipped.
+Supply up to 16 centres in degrees, with longitude from −180 to 180, latitude from −85 to 85 and an integer zoom from 2 to 21. Set `layer` to a configured S-57 source ID. You may omit it only with exactly one S-57 source. Tile keys are layer-specific. The IHO sample never participates. With only the sample configured, automatic warming is skipped.
 
 Each replica renders day-style WMS views at the selected zoom and one level closer. The views cover up to 1152 × 768 pixels to allow some panning. This fills the decoded-cell cache used by WMS and WMTS. With WMTS and an active disk store it also requests the matching PNG tiles, one group of up to four at a time. These internal operations use the normal render pool and cache budgets. They contribute to cache and worker metrics and are excluded from client HTTP counts. Disk writes remain best effort. Check the disk fallback, skip and eviction counters. Other locations, zooms and styles load on demand.
 
@@ -109,14 +109,14 @@ kubectl -n maps get pods -l app.kubernetes.io/instance=charts
 kubectl -n maps port-forward deployment/charts 18080:8080
 ```
 
-Check every replica has the same `rustmap_delivery_info` revision, expected cell count and warnings. From a second terminal inspect `http://127.0.0.1:18080/readyz`, `/layers`, `/cells/enc`, both capabilities documents and known WMS and WMTS views. Check the revision header and compare known changed features.
+The `rustmap_catalogue_cells` gauge counts active S-57 cells once per source, including copies present in multiple sources. The RAM gauges report the shared cache once. Check every replica has the same `rustmap_delivery_info` revision, expected cell count and warnings. From a second terminal inspect `http://127.0.0.1:18080/readyz`, `/layers`, `/cells/{layer}`, both capabilities documents and known WMS and WMTS views. Check the revision header and compare known changed features.
 
 Use a pod-specific port forward to investigate a discrepancy.
 
 Check warm-up completion on every replica before reopening. Use a pod-specific port forward for a short test of the first client requests at the configured locations. A zero client warm-up includes cold misses in the results.
 
 ```sh
-python3 tests/capacity.py http://127.0.0.1:18080 --sessions 16 --active 16 \
+python3 tests/capacity.py http://127.0.0.1:18080 --layer noaa --sessions 16 --active 16 \
   --area -74.00 40.67 14 --area -122.435 37.81 14 --warmup 0 --seconds 60
 ```
 
@@ -134,10 +134,10 @@ Verify through the site ingress, retain the deployed values and record the revis
 
 ## Capacity acceptance
 
-Run the [standard-library client](../tests/capacity.py) from a separate machine with a trusted site CA against staging. Select multiple populated areas representative of the site. Each `--area` is longitude, latitude and integer zoom. Without these arguments the client selects up to twelve cell centers at zoom 14. Use a fixed list when comparing runs.
+Run the [standard-library client](../tests/capacity.py) from a separate machine with a trusted site CA against staging. Set `--layer` to the source ID (default `local`). Select multiple populated areas representative of the site. Each `--area` is longitude, latitude and integer zoom. Without these arguments the client selects up to twelve cell centers at zoom 14. Use a fixed list when comparing runs.
 
 ```sh
-python3 tests/capacity.py https://charts.intra.example \
+python3 tests/capacity.py https://charts.intra.example --layer noaa \
   --area -74.00 40.67 14 --area -122.435 37.81 14 --area -73.69 40.61 15 \
   > capacity.json
 ```

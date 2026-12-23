@@ -12,25 +12,44 @@ pub(super) struct Report {
     pub seconds: f64,
 }
 
-fn sample(catalog: &Catalog) -> Vec<Area> {
-    // Cell IDs have a stable ordering across replicas. Choose a covered point
-    // from each slice, even for split cells that cross the antimeridian.
-    let cells = catalog.cells();
-    cells
-        .chunks(cells.len().div_ceil(12).max(1))
-        .filter_map(|chunk| {
-            let [longitude, latitude] = chunk
-                .iter()
-                .filter_map(web::center)
-                .find(|p| p[1].abs() <= 85.)?;
-            Some(Area {
-                longitude,
-                latitude,
-                zoom: 14,
-                layer: None,
-            })
+fn sample(registry: &Registry) -> Vec<Area> {
+    // Sample in rounds so small layers also get a turn. Source and cell IDs
+    // are ordered consistently across replicas. Only visit covered centres.
+    const LIMIT: usize = 12;
+    let mut sources = registry
+        .layers
+        .iter()
+        .map(|(name, named)| {
+            let cells = named.catalog.cells();
+            cells
+                .chunks(cells.len().div_ceil(LIMIT).max(1))
+                .filter_map(move |chunk| {
+                    let [longitude, latitude] = chunk
+                        .iter()
+                        .filter_map(web::center)
+                        .find(|p| p[1].abs() <= 85.)?;
+                    Some(Area {
+                        longitude,
+                        latitude,
+                        zoom: 14,
+                        layer: Some(name.clone()),
+                    })
+                })
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let mut areas = Vec::new();
+    loop {
+        let before = areas.len();
+        areas.extend(
+            sources
+                .iter_mut()
+                .filter_map(Iterator::next)
+                .take(LIMIT - before),
+        );
+        if areas.len() == before || areas.len() == LIMIT {
+            return areas;
+        }
+    }
 }
 
 // Leave room to pan on either side of a 768 x 640 view. Clip at the
@@ -59,8 +78,13 @@ async fn render(rt: Arc<Runtime>, query: String, tile: bool) -> Result<(), Strin
     Ok(())
 }
 
-async fn view(rt: &Arc<Runtime>, area: &Area, z: u32, tiles: bool) -> Result<usize, String> {
-    let layer = area.layer.as_deref().unwrap_or(ogc::OPEN);
+async fn view(
+    rt: &Arc<Runtime>,
+    area: &Area,
+    layer: &str,
+    z: u32,
+    tiles: bool,
+) -> Result<usize, String> {
     let [left, top, right, bottom] = window(area, z);
     let coord = |p| f64::from(p) * (2. * ogc::WEB_EDGE / f64::from(256 << z)) - ogc::WEB_EDGE;
     let bbox = format!(
@@ -103,7 +127,7 @@ pub(super) async fn run(rt: &Arc<Runtime>, config: &Config) -> Result<Report, St
     let started = Instant::now();
     let snapshot = rt.current();
     let areas = if config.warmup.areas.is_empty() {
-        sample(snapshot.holdings.plain(ogc::OPEN)?)
+        sample(&snapshot.holdings.registry)
     } else {
         config.warmup.areas.clone()
     };
@@ -116,7 +140,10 @@ pub(super) async fn run(rt: &Arc<Runtime>, config: &Config) -> Result<Report, St
     tracing::info!(areas = areas.len(), tiles, "Cache warm-up started");
     let mut report = Report::default();
     for (i, area) in areas.iter().enumerate() {
-        let layer = area.layer.as_deref().unwrap_or(ogc::OPEN);
+        let layer = area
+            .layer
+            .as_deref()
+            .ok_or_else(|| format!("Missing warmup.areas[{i}].layer"))?;
         let (x, y) = (area.longitude, area.latitude);
         if snapshot
             .holdings
@@ -130,7 +157,7 @@ pub(super) async fn run(rt: &Arc<Runtime>, config: &Config) -> Result<Report, St
             if rt.draining.load(Ordering::Acquire) {
                 return Ok(report);
             }
-            report.tiles += view(rt, area, zoom, tiles)
+            report.tiles += view(rt, area, layer, zoom, tiles)
                 .await
                 .map_err(|e| format!("Cache warm-up failed at area {i}, zoom {zoom}: {e}"))?;
         }

@@ -38,13 +38,18 @@ def check():
         subprocess.run(["helm", "lint", CHART, *args], check=True)
     for args in ([], SITE):
         single = render(args)
+        assert single["config"]["server"]["features"] is True
         assert single["config"]["cache"]["memory_mib"] == 256
         assert not single["config"]["warmup"]["enabled"]
         dep = single["Deployment"]
         assert dep["replicas"] == 1 and dep["strategy"]["type"] == "Recreate"
         assert "persistentVolumeClaim" in dep["template"]["spec"]["volumes"][-1]
         assert "charts-metrics" not in single
+    for path in ["deploy/image/config.yaml", "deploy/compose/config/config.yaml"]:
+        assert yaml.safe_load(Path(path).read_text())["server"]["features"] is True
     prod = render(PROD)
+    assert prod["config"]["server"]["features"] is True
+    assert render(PROD, "config.server.features=false")["config"]["server"]["features"] is False
     assert prod["config"]["cache"]["memory_mib"] == 2048
     assert prod["config"]["warmup"] == {"enabled": True, "areas": []}
     assert "replicas" not in prod["Deployment"]
@@ -81,6 +86,7 @@ def check():
     assert large["Deployment"] == prod["Deployment"]
     noaa = render([*PROD, "-f", CHART / "values-noaa-warmup.yaml"])
     assert len(noaa["config"]["warmup"]["areas"]) == 10
+    assert all(a["layer"] == "noaa" for a in noaa["config"]["warmup"]["areas"])
     fixed = render(PROD, "autoscaling.enabled=false", "replicaCount=4",
                    "monitoring.serviceMonitor=false", "monitoring.rules=false")
     assert fixed["Deployment"]["replicas"] == 4 and "ServiceMonitor" not in fixed

@@ -1,5 +1,7 @@
 # Podman Desktop with NGINX
 
+**Upgrading to 0.4.0** — Use [named S-57 layers](../../docs/deployment.md#configure-the-charts) in place of the combined `enc` layer. Search and OGC API Features allow clients to download vector data by default. Set `server.features: false` to disable them.
+
 Run these commands from the directory containing `compose.yaml` in PowerShell. Use a running Linux Podman machine with Compose installed. The deployment uses internal images only. Have the machine trust your internal registry CA and log in to Artifactory if required.
 
 ```powershell

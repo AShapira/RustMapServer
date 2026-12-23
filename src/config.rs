@@ -62,7 +62,7 @@ pub struct Server {
     #[serde(default)]
     pub wmts: bool,
     /// Enable read-only OGC API Features for all ordinary S-57 sources.
-    #[serde(default)]
+    #[serde(default = "features_enabled")]
     pub features: bool,
     #[serde(default = "workers")]
     pub workers: u32,
@@ -74,6 +74,9 @@ pub struct Server {
     pub metrics_listen: Option<std::net::SocketAddr>,
     #[serde(default)]
     pub delivery: Option<String>,
+}
+fn features_enabled() -> bool {
+    true
 }
 fn queue_size() -> u32 {
     8
@@ -104,19 +107,24 @@ pub struct Area {
 }
 
 impl Warmup {
-    fn validate(&self, sources: &BTreeMap<String, Input>) -> Result<(), String> {
+    fn validate(&mut self, sources: &BTreeMap<String, Input>) -> Result<(), String> {
         if self.areas.len() > 16 {
             return Err("warmup.areas allows at most 16 entries".into());
         }
-        for (i, area) in self.areas.iter().enumerate() {
+        for (i, area) in self.areas.iter_mut().enumerate() {
             if !(-180.0..=180.0).contains(&area.longitude)
                 || !(-85.0..=85.0).contains(&area.latitude)
                 || !(2..ogc::LAST_ZOOM).contains(&area.zoom)
             {
                 return Err(format!("warmup.areas[{i}] requires longitude -180..180, latitude -85..85 and zoom 2..21"));
             }
-            let layer = area.layer.as_deref().unwrap_or(ogc::OPEN);
-            if sources.is_empty() || (layer != ogc::OPEN && !sources.contains_key(layer)) {
+            if area.layer.is_none() && sources.len() == 1 {
+                area.layer = sources.keys().next().cloned();
+            }
+            let layer = area.layer.as_ref().ok_or_else(|| {
+                format!("warmup.areas[{i}].layer is required unless exactly one S-57 source is configured")
+            })?;
+            if !sources.contains_key(layer) {
                 return Err(format!("warmup.areas[{i}] requires an ordinary S-57 layer"));
             }
         }
@@ -291,10 +299,32 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warmup_resolves_only_unambiguous_source_ids() {
+        let mut warmup: Warmup = serde_yaml_ng::from_str(
+            "enabled: true\nareas: [{longitude: 5.33, latitude: 50.55, zoom: 14}]",
+        )
+        .unwrap();
+        let mut sources = BTreeMap::from([("river".into(), Input::default())]);
+        warmup.validate(&sources).unwrap();
+        assert_eq!(warmup.areas[0].layer.as_deref(), Some("river"));
+        sources.insert("ocean".into(), Input::default());
+        warmup.validate(&sources).unwrap();
+        for layer in [None, Some("enc"), Some("enc_s63_test"), Some("unknown")] {
+            warmup.areas[0].layer = layer.map(str::to_owned);
+            assert!(warmup.validate(&sources).is_err());
+        }
+    }
+
     #[test]
     fn defaults_and_strict_keys() {
         let base = "server: {listen: '127.0.0.1:8080', public_url: 'http://localhost'}\n";
         let c: Config = serde_yaml_ng::from_str(base).unwrap();
+        assert!(c.server.features);
+        let disabled: Config =
+            serde_yaml_ng::from_str(&base.replace("}", ", features: false}")).unwrap();
+        assert!(!disabled.server.features);
         assert!(c.cache.enabled);
         assert_eq!(c.cache.disk_mib, 2048);
         assert!(!c.warmup.enabled);

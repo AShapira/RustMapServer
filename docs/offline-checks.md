@@ -1,5 +1,13 @@
 # Air-gapped deployment verification
 
+## 0.4.0 candidate, 23 December 2026
+
+All 45 Rust tests passed with external chart fixtures. Formatting, Clippy, the hardened CLI with and without disk caching, and the YAML HTTP checks passed. The tests verified source-specific updates and cancellations, rejection of the former combined layer, default search, explicit opt-out, IHO exclusion, warm-up and cache metrics.
+
+Chromium opened viewers in new tabs, searched for Woodsburgh Channel Buoy A34 and checked response statistics over WMS and WMTS. Tests covered retries, failed requests, rapid view changes and a simulated delivery change. The Wallonia viewer fit browser widths of 320, 390, 768 and 1142 pixels.
+
+Helm, Kubeconform, Promtool and both Podman Compose configurations passed local checks. With two NOAA cells, a read-only Podman container exposed 47 feature collections. Recreating the container with its existing cache reproduced the WMS and WMTS maps and confirmed tile hits at two warmed zoom levels. For the published image, consult the scan reports attached to the release.
+
 ## 0.3.0 production candidate, 22 December 2026
 
 All 44 Rust unit tests, including the external NOAA and IHO fixtures, and the logging integration test passed. The release build passed formatting and Clippy. Hardened CLI checks passed with and without disk caching. Chromium verified the hosted viewer and simulated a revision change in WMS and WMTS modes. File-mode tests verified log sampling, redaction, request IDs, the separate metrics port and SIGTERM readiness transitions.

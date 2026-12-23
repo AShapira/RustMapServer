@@ -84,7 +84,6 @@ async function load(){
   a.href=s.toLowerCase()+'?'+new URLSearchParams({SERVICE:s,REQUEST:'GetCapabilities',VERSION:v});
  }
  if(features)node($('services'),'a','OGC API Features ↗').href='features/';
- layers.sort((a,b)=>Number(b.id==='enc')-Number(a.id==='enc'));
  function show(){
   const q=$('filter').value.trim().toLowerCase();
   $('list').replaceChildren();
@@ -95,7 +94,11 @@ async function load(){
    if(l.id==='enc_s63_test')node(name,'small','IHO test 5.1 only');
    node(row,'span',l.kind,'kind');
    node(row,'span',l.count.toLocaleString()+(l.count===1?' cell':' cells'),'count');
-   node(row,'a','Open viewer \u2192').href='viewer?layer='+encodeURIComponent(l.id);
+   const link=node(row,'a','Open viewer \u2197');
+   link.href='viewer?layer='+encodeURIComponent(l.id);
+   link.target='_blank';
+   link.rel='noopener';
+   link.setAttribute('aria-label','Open viewer for '+l.title+' in a new tab');
   }
   $('empty').hidden=!!$('list').childElementCount;
   $('empty').textContent=q?'No matching layers.':'No active cells. Check the configured sources.';

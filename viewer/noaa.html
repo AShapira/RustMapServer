@@ -15,7 +15,9 @@ aside div,#scale,#msg{background:#fffffff5;box-shadow:0 2px 9px #182d4240;color:
 aside button{justify-content:center;width:40px;height:40px;border-radius:8px;font-size:24px;font-weight:500}aside button:hover{background:#e0edef}aside button+button{border-top:1px solid #d6e1e8;border-radius:0 0 8px 8px}
 #scale{position:absolute;bottom:14px;left:16px;padding:5px 10px;font-size:12px;font-weight:600;text-align:center}#line{height:5px;border:2px solid #173142;border-top:0;margin:3px auto}
 #msg{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);padding:9px 15px;font-weight:550;text-align:center}#msg:empty{display:none}
-footer{min-height:37px;justify-content:space-between;color:#c3d4de;font-size:12px;font-variant-numeric:tabular-nums}footer span{white-space:nowrap}
+footer{min-height:37px;justify-content:space-between;flex-wrap:wrap;color:#c3d4de;font-size:12px;font-variant-numeric:tabular-nums}footer span{white-space:nowrap}
+#stats{color:#effaff}#stats:empty{display:none}
+@media(max-width:740px){#stats{order:1;flex-basis:100%;text-align:center}#stats:empty{display:block;min-height:1.4em}}
 #disk{color:#9fe0d4;display:flex;align-items:center;gap:7px}#disk:before{content:'';width:7px;height:7px;border-radius:50%;background:#67d9bc}
 #meter{position:absolute;top:0;left:0;height:3px;background:#009987;transition:width .22s}#z{position:absolute;bottom:14px;right:16px;background:#102638dc;padding:5px 10px;font-size:12px;border-radius:5px}
 @media(max-width:940px){header,footer{padding:0 12px;gap:9px}h1{font-size:17px}#coord{display:none}section{margin:0}}
@@ -73,7 +75,9 @@ html[data-hosted] h1{max-width:32vw;overflow:hidden;text-overflow:ellipsis}
 <div id="scale"><span></span><div id="line"></div></div><div id="msg" role="status"></div><div id="z"></div><div id="tip">Click a chart object to inspect it</div><div id="meter"></div>
 <div id="warnings" role="status" hidden></div>
 </main>
-<footer><span id="catalogue">S-57</span><span id="coord"></span><span id="disk" hidden></span><span id="disclaimer">Not for navigation</span></footer>
+<footer><span id="catalogue">S-57</span><span id="coord"></span>
+<span id="stats" title="Time from the first map request through drawing the view, including retries. Size is the total of the displayed PNGs."></span>
+<span id="disk" hidden></span><span id="disclaimer">Not for navigation</span></footer>
 <script>
 const $=id=>document.getElementById(id), region=$('region'), canvas=$('chart'), map=$('map'), palette=$('palette');
 async function start(){
@@ -92,7 +96,7 @@ async function fetchChart(url,options){
  }
  return r;
 }
-const site=hosted?await fetch('cells/'+encodeURIComponent(params.get('layer')||'enc')).then(r=>{
+const site=hosted?await fetch('cells/'+encodeURIComponent(params.get('layer'))).then(r=>{
  if(!r.ok)throw Error('Unknown layer');
  revision=r.headers.get('X-ENC-Revision');
  return r.json();
@@ -120,7 +124,7 @@ if(hosted){
  $('wmts').hidden=!site.wmts;
  document.querySelector('h1').textContent=site.layer.title;
  map.setAttribute('aria-label',site.layer.title+' chart. Drag to pan, scroll to zoom or click to inspect.');
- $('catalogue').textContent=(iho?'IHO S-63 test data':'S-57')+' \u00b7 '+site.cells.length+' cells';
+ $('catalogue').textContent=(iho?'IHO S-63 test data':'S-57')+' \u00b7 '+site.cells.length.toLocaleString()+(site.cells.length===1?' cell':' cells');
  if(site.warnings.length){
   $('conflicts').hidden=false;
   $('conflicts').textContent=site.warnings.join(' ');
@@ -211,7 +215,7 @@ function showWarnings(messages,viewport){
  if(viewport)map.style.setProperty('--notice',banner.offsetHeight+'px');
  else map.style.removeProperty('--notice');
 }
-async function get(url,v,messages){
+async function get(url,v,messages,stats){
  for(let n=0;n<5&&v===version;n++){
   const headers=messages?{'X-ENC-Warnings':'viewport'}:{};
   const response=await fetchChart(url,{cache:'no-store',headers});
@@ -221,11 +225,27 @@ async function get(url,v,messages){
     if(!Array.isArray(list)||list.some(m=>typeof m!=='string'||!m))throw Error('warnings');
     for(const message of list)messages.add(message);
    }
-   return createImageBitmap(await response.blob());
+   const blob=await response.blob();
+   stats.bytes+=blob.size;
+   return createImageBitmap(blob);
   }
   if(response.status!==503)throw Error('map');await wait(130*2**n);
  }
  if(v===version)throw Error('busy');
+}
+function showStats(ms,count,bytes){
+ const size=bytes<1024?bytes+' B':bytes<1048576?(bytes/1024).toFixed(1)+' KiB':(bytes/1048576).toFixed(1)+' MiB';
+ const images=method==='wms'?'1 image':count+(count===1?' tile':' tiles');
+ $('stats').textContent='Response '+Math.round(ms)+' ms · '+images+' · '+size;
+}
+async function showCache(v){
+ const d=await fetch('cache').then(r=>r.json()).catch(()=>({}));
+ if(v!==version)return;
+ $('disk').hidden=!Number.isFinite(d.mib);
+ if(!$('disk').hidden){
+  const limit=Number.isFinite(d.limit)?' / '+d.limit:'';
+  $('disk').textContent='Cache '+Math.round(d.mib)+limit+' MiB';
+ }
 }
 function mapUrl(service,p){
  if(!hosted)return '/'+service+'?'+new URLSearchParams(p);
@@ -260,9 +280,10 @@ async function paint(v,w,h,s){
    }
   }
   let next=0,done=0;
+  const stats={bytes:0},started=performance.now();
   async function worker(){
    while(next<jobs.length&&v===version){
-    const [url,dx,dy,ww,hh]=jobs[next++],img=await get(url,v,messages);
+    const [url,dx,dy,ww,hh]=jobs[next++],img=await get(url,v,messages,stats);
     if(v!==version){img?.close();return}
     ctx.drawImage(img,dx,dy,ww,hh);img.close();$('meter').style.width=8+92*(++done/jobs.length)+'%';
    }
@@ -270,12 +291,13 @@ async function paint(v,w,h,s){
   await Promise.all(Array.from({length:Math.min(iho?2:4,jobs.length)},worker));
   if(v!==version)return;
   canvas.width=w;canvas.height=h;canvas.getContext('2d').drawImage(buffer,0,0);canvas.style.transform='none';
+  showStats(performance.now()-started,done,stats.bytes);
   // Commit the mosaic and its notices together, only for the current view.
   if(iho)showWarnings(messages??new Set(),!!messages);
   previous={x,y,w,h,s,v,jobs,messages};$('msg').textContent='';
   search?.paint();
   if(reselect){const [px,py]=reselect;reselect=null;inspect(px,py)}
-  if(!iho)fetch('cache').then(r=>r.json()).then(d=>{if(Number.isFinite(d.mib)){$('disk').hidden=false;$('disk').textContent='Cache  '+Math.round(d.mib)+' MiB'}}).catch(()=>{});
+  if(!iho)showCache(v);
  }catch(e){if(v===version)$('msg').textContent='Map unavailable. Reset the view to retry.'}
  finally{clearTimeout(notice);if(v===version)$('meter').style.width='0'}
 }

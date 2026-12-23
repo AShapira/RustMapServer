@@ -1,6 +1,6 @@
 # Running RustMapServer in an air-gapped network
 
-Use the same version of the image and deployment files. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.3.0` or build the [matching source](source.md) with `podman build -f Containerfile -t localhost/rustmapserver:0.3.0 .`. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
+Use the same version of the image and deployment files. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.4.0` or build the [matching source](source.md) with `podman build -f Containerfile -t localhost/rustmapserver:0.4.0 .`. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
 
 Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. File mode is independent of the legacy CLI options.
 
@@ -22,7 +22,7 @@ server:
   listen: "0.0.0.0:8080"
   public_url: "https://charts.intra.example:8443"
   wmts: true
-  features: false
+  features: true
 sources:
   noaa:
     title: NOAA exchange set
@@ -43,15 +43,17 @@ s63_sample:
 
 Remove any source you do not supply. Each key becomes a layer ID, with an optional display title. Use up to 96 ASCII letters, digits, dots, underscores or hyphens. The names `enc` and `enc_s63_test` are reserved. Each source takes exactly one path under `charts_root` (default `/charts`). Relative paths resolve from that root. Extract exchanges before mounting.
 
-To enable [object search](../README.md#search-chart-objects), set `server.features: true` in the mounted YAML or `config.server.features: true` in Helm values, then restart. The switch enables both the viewer control and read-only OGC API Features at `/features/`. It is off by default. Enable it only where clients may download every ordinary S-57 source as vector data. The IHO test layer stays excluded. No additional database, mount or network service is needed.
+[Object search](../README.md#search-chart-objects) and read-only OGC API Features at `/features/` are enabled by default. **Clients can download the geometries and attributes of every ordinary S-57 source.** The IHO test layer stays excluded. For a map-only site, set `server.features: false` in YAML or `config.server.features: false` in Helm and restart. An explicit false in older configurations continues to disable both features.
 
-After enabling search, open the OGC API Features link in the layer directory, verify that its links use the configured public URL and open a collection in a GIS client. In the viewer, zoom to level 10 or closer and search for a known class. Select a match and verify its highlight in both map modes when WMTS is enabled. To disable vector access, turn the setting off and restart.
+To verify search, open the OGC API Features link in the layer directory, verify that its links use the configured public URL and open a collection in a GIS client. In the viewer, zoom to level 10 or closer and search for a known class. Select a match and verify its highlight in both map modes when WMTS is enabled. To disable vector access, turn the setting off and restart.
 
 * **catalog** reads the binary cell files listed in CATALOG.031. Preserve its relative paths and filename case. Unlisted files are ignored.
 * **directory** scans subdirectories for base cells and updates. Keep one delivery of a given cell per source. Put competing versions in separate sources.
 * **cell** reads a single eight-character .000 base with matching numbered updates alongside it. Other cells in the folder stay out of this layer.
 
-Missing paths, duplicate entries within a source, malformed inputs and incomplete update chains can prevent startup. Check the named source in the logs. The server validates chains independently and never joins updates from different sources. Each source retains its own versions. **All charts** (`enc`) chooses the highest valid edition, then the highest update. Identical copies appear once. A comparable cancellation suppresses stale copies. If the top versions disagree or a cancellation cannot be ranked, the combined layer omits that cell and reports it in the logs, directory and combined viewer. Resolve the source discrepancy and restart.
+Missing paths, duplicate entries within a source, malformed inputs and incomplete update chains can prevent startup. Check the named source in the logs. The server validates chains independently. Updates and cancellations apply only within their source.
+
+**Migrating to 0.4.0** — YAML mode no longer creates “All charts” (`enc`). Refresh capabilities and use the configured source ID wherever a layer is required. For the example above, choose `noaa` in WMS or WMTS, open `/viewer?layer=noaa` and use `noaa.BOYLAT` for buoy features. For the image default, use `local`. Specify `layer` on each configured warm-up area if you have multiple S-57 sources. The legacy CLI retains its single `enc` layer.
 
 ## Service settings
 
@@ -59,6 +61,7 @@ YAML mode supports the following optional fields under `server`. Put them under 
 
 | Field | Default | Meaning |
 |---|---|---|
+| `features` | true | Enable the viewer search control and OGC API Features for S-57 sources. |
 | `workers` | 2 | Concurrent renders, identification and feature searches, 1 through 64 |
 | `queue_size` | 8 | Maximum waiting render jobs, 0 through 1024. Zero rejects immediately. |
 | `queue_timeout_ms` | 250 | Wait for a worker, 1 through 60000 ms. Exhaustion returns HTTP 503 with `Retry-After`. |
@@ -89,8 +92,8 @@ Keep the sample for application testing only. The two Norwegian cells show the e
 
 1. Wait for `/healthz` to return `ready`. Allow extra time on the first start. Check startup logs for each source and the cache.
 2. Open `/` from a browser without internet access. Verify layer counts and any warnings. Open WMS 1.1.1, WMS 1.3.0 and, if enabled, WMTS 1.0.0 GetCapabilities. Check the advertised public URL and names.
-3. Open `/viewer?layer=enc`. The selector uses loaded cells and scales, preferring an overview when available. Switch cells, compare WMS and WMTS and click objects for details. Check a named layer independently. For the sample, open `/viewer?layer=enc_s63_test` and verify both cells and the warnings.
-4. Repeat a tile request after restarting. Check that the existing cache is reused and the limit matches the file. The read-only endpoints `/layers` and `/cells/enc` report the published inventory.
+3. Choose **Open viewer** for a source. Check that it opens in a new tab. The selector uses loaded cells and scales, preferring an overview when available. Switch cells, compare WMS and WMTS and click objects for details. Check the response time and download size after panning. For the sample, open `/viewer?layer=enc_s63_test` and verify both cells and the warnings.
+4. Repeat a tile request after restarting. Check that the existing cache is reused and the limit matches the file. The read-only endpoints `/layers` and `/cells/{layer}` report the published inventory.
 5. Stage future deliveries in a new directory alongside the active one. Keep the current files unchanged while serving. Update the paths and restart the container or upgrade the Helm release. File mode ignores SIGHUP. Check the inventory again. Roll back by restoring the previous config and delivery and restarting. A single instance has a brief outage during restart.
 
 See the [local verification record and site checklist](offline-checks.md) for the test images, fixtures and checks to repeat in the air-gapped environment.

@@ -848,7 +848,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Combined catalogue",
+      "title": "Active S-57 cells across sources",
       "description": "",
       "id": 15,
       "datasource": {

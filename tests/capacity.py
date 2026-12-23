@@ -166,7 +166,7 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", help="Application base URL, preferably through the site ingress")
-    parser.add_argument("--layer", default="enc")
+    parser.add_argument("--layer", default="local", help="Configured S-57 source ID (default: local)")
     parser.add_argument("--area", nargs=3, type=float, action="append", default=[],
                         metavar=("LON", "LAT", "ZOOM"), help="Repeat for representative locations")
     parser.add_argument("--sessions", type=int, default=300)

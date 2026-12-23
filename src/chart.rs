@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 pub type Polygon = Vec<Vec<[f64; 2]>>;
 
 /// Inline the fixed-width S-57 acronyms. A large catalogue has hundreds of
-/// thousands of class entries, shared by the named and combined layers.
+/// thousands of class entries across the named layers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ObjectClass([u8; 6]);
 
@@ -241,7 +241,7 @@ struct Cache {
     used: usize,
 }
 
-// Catalogs and the combined layer share one LRU and striped import locks.
+// All S-57 catalogs share one LRU and striped import locks.
 #[derive(Default)]
 struct Shared {
     cache: Mutex<Cache>,
@@ -253,7 +253,6 @@ pub struct Catalog {
     sources: Vec<Source>,
     index: RTree<CoverageEntry>,
     shared: Arc<Shared>,
-    cancelled: BTreeMap<String, Option<(u32, u32)>>,
     budget: usize,
     storage: Arc<disk::Cache>,
     keys: Vec<disk::Key>,
@@ -283,7 +282,6 @@ impl Catalog {
             generation: [0; 32],
             bounds: None,
             index: RTree::new(),
-            cancelled: BTreeMap::new(),
             shared,
             storage,
             budget,
@@ -324,42 +322,24 @@ impl Catalog {
             let (mut buffers, digest) = read_parts(&parts)?;
             let key = disk::key(&[&importer, id.as_bytes(), &digest]);
             generation.update(key);
-            let mut cancelled = None;
             let cached = index
                 .and_then(|s| s.get(Part::Index, &key))
-                .and_then(|bytes| {
-                    if bytes.len() == 9 && bytes[0] == 0 {
-                        cancelled = Some((
-                            u32::from_le_bytes(bytes[1..5].try_into().ok()?),
-                            u32::from_le_bytes(bytes[5..9].try_into().ok()?),
-                        ));
-                        Some(None)
-                    } else {
-                        records::metadata(&id, &bytes)
-                    }
-                });
+                .and_then(|bytes| records::metadata(&id, &bytes));
             let meta = if let Some(hit) = cached {
                 disk::count(&disk::INDEX_HITS);
                 hit
             } else {
                 disk::count(&disk::IMPORTS);
-                let meta = decoder::read_version(&id, &mut buffers, false, &mut cancelled)
+                let meta = decoder::read_exchange(&id, &mut buffers, false)
                     .map_err(|e| format!("{id}: {e}"))?
                     .map(|c| c.meta);
                 if let Some(s) = index {
-                    let mut bytes = records::pack_meta(meta.as_ref());
-                    if let Some((edition, update)) = cancelled {
-                        bytes.extend(edition.to_le_bytes());
-                        bytes.extend(update.to_le_bytes());
-                    }
-                    s.put(Part::Index, &key, &bytes);
+                    s.put(Part::Index, &key, &records::pack_meta(meta.as_ref()));
                 }
                 meta
             };
             if let Some(meta) = meta {
                 catalog.add(meta, Source { parts, digest }, key);
-            } else {
-                catalog.cancelled.insert(id, cancelled);
             }
         }
         tracing::info!("S-57 catalogue: {} active cells", catalog.metadata.len());

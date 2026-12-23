@@ -116,6 +116,20 @@ fn asset(body: impl Into<Bytes>, kind: &'static str) -> axum::routing::MethodRou
     let bytes = body.into();
     get(move || async move { response(StatusCode::OK, kind, bytes) })
 }
+
+async fn viewer(RawQuery(query): RawQuery) -> Response {
+    let has_layer = form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
+        .any(|(key, value)| key == "layer" && !value.is_empty());
+    if !has_layer {
+        let mut reply = response(StatusCode::TEMPORARY_REDIRECT, HTML, "");
+        reply
+            .headers_mut()
+            .insert(header::LOCATION, "./".parse().unwrap());
+        return reply;
+    }
+    response(StatusCode::OK, HTML, include_str!("../../viewer/noaa.html"))
+}
+
 pub(super) fn routes(
     mut router: Router<Arc<Runtime>>,
     rt: &Runtime,
@@ -123,7 +137,11 @@ pub(super) fn routes(
 ) -> Result<Router<Arc<Runtime>>, String> {
     let snapshot = rt.current();
     let h = &snapshot.holdings;
-    let features = opts.file.as_ref().unwrap().server.features && !h.registry.layers.is_empty();
+    let features = opts.file.as_ref().unwrap().server.features
+        && h.registry
+            .layers
+            .values()
+            .any(|l| l.catalog.bounds.is_some());
     if features {
         router = features::routes(router, rt, h).route(
             "/search.js",
@@ -152,8 +170,6 @@ pub(super) fn routes(
         });
         let kind = if layer.name == ogc::TEST {
             "S-63 test"
-        } else if layer.name == ogc::OPEN {
-            "Combined"
         } else {
             let source = &opts.file.as_ref().unwrap().sources[layer.name];
             if source.catalog.is_some() {
@@ -167,16 +183,10 @@ pub(super) fn routes(
         let summary = json!({"id":layer.name,"title":layer.title,"bounds":layer.bounds,"count":entries.len(),"kind":kind,
             "features":features && layer.name != ogc::TEST});
         list.push(summary.clone());
-        let warnings = if layer.name == ogc::OPEN {
-            h.registry.warnings.as_slice()
-        } else {
-            &[]
-        };
         cells.insert(
             layer.name.to_owned(),
             Bytes::from(
-                json!({"layer":summary,"cells":entries,"wmts":opts.wmts,"warnings":warnings})
-                    .to_string(),
+                json!({"layer":summary,"cells":entries,"wmts":opts.wmts,"warnings":[]}).to_string(),
             ),
         );
     }
@@ -202,10 +212,7 @@ pub(super) fn routes(
     let cells = Arc::new(cells);
     router = router
         .route("/", asset(include_str!("../../viewer/index.html"), HTML))
-        .route(
-            "/viewer",
-            asset(include_str!("../../viewer/noaa.html"), HTML),
-        )
+        .route("/viewer", get(viewer))
         .route(
             "/objects.css",
             asset(include_str!("../../viewer/objects.css"), "text/css"),

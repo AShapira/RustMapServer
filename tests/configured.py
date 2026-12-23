@@ -33,10 +33,10 @@ def check_features(base):
     assert len(read(link(landing, "conformance"))["conformsTo"]) == 2
     entries = read(link(landing, "data"))["collections"]
     by_id = {c["id"]: c for c in entries}
-    assert {"enc.BOYLAT", "listed.BOYLAT", "original.SOUNDG", "updated.SOUNDG"} <= by_id.keys()
+    assert {"listed.BOYLAT", "original.SOUNDG", "updated.SOUNDG"} <= by_id.keys()
     assert "updated.BOYLAT" not in by_id
-    assert not any(c["layer"] == "enc_s63_test" or c["class"] in ("Edge", "M_QUAL") for c in entries)
-    c = by_id["enc.BOYLAT"]
+    assert not any(c["layer"] in ("enc", "enc_s63_test") or c["class"] in ("Edge", "M_QUAL") for c in entries)
+    c = by_id["listed.BOYLAT"]
     assert read(link(c, "self")) == c
     path = link(c, "items")
     bbox = "-73.710,40.600,-73.665,40.625"
@@ -64,7 +64,7 @@ def check_features(base):
         result = read(f"collections/listed.{code}/items", {"limit": 1})["features"][0]
         assert result["geometry"]["type"] == kind
         assert result["geometry"]["coordinates"]
-    for layer, update in (("original", 0), ("updated", 1), ("enc", 1)):
+    for layer, update in (("original", 0), ("updated", 1)):
         data = read(f"collections/{layer}.SOUNDG/items", {"limit": 10})["features"]
         assert len({f["id"] for f in data}) == 10
         for f in data:
@@ -74,7 +74,7 @@ def check_features(base):
         assert read(link(data[-1], "self")) == data[-1]
     for args in (dict(bbox="0,0,nan,1"), dict(limit=0), dict(typo=1), dict(datetime="yesterday")):
         fetch(base, "features/" + path, args, status=400)
-    for missing in ("enc_s63_test.LIGHTS/items", "unknown", "enc.BOYLAT/items/unknown"):
+    for missing in ("enc_s63_test.LIGHTS/items", "unknown", "enc.BOYLAT", "enc.BOYLAT/items", "listed.BOYLAT/items/unknown"):
         fetch(base, "features/collections/" + missing, status=404)
 
 
@@ -106,7 +106,7 @@ def check_operations(binary, config, root, asset):
 warmup:
   enabled: true
   areas:
-    - {longitude: -73.5947141, latitude: 40.5710035, zoom: 16}"""))
+    - {longitude: -73.5947141, latitude: 40.5710035, zoom: 16, layer: updated}"""))
     for percent in ("0", "100"):
         env = dict(os.environ, RUSTMAP_TEST_ASSET=str(asset), RUSTMAP_LOG_FORMAT="json",
                    RUSTMAP_LOG_LEVEL="info", RUSTMAP_LOG_SUCCESS_PERCENT=percent)
@@ -141,12 +141,12 @@ warmup:
                 assert metric(stats, "cache_ram_bytes") > 0
                 assert 'operation="wmts_tile"' not in stats and 'operation="wms_map"' not in stats
                 # The first client map and tiles should reuse the warmed cells and PNGs.
-                view = dict(SERVICE="WMS", VERSION="1.1.1", REQUEST="GetMap", LAYERS="enc",
+                view = dict(SERVICE="WMS", VERSION="1.1.1", REQUEST="GetMap", LAYERS="updated",
                             STYLES="day", SRS="EPSG:4326", BBOX="-73.596,40.57,-73.594,40.572",
                             WIDTH=256, HEIGHT=256, FORMAT="image/png")
                 png(fetch(base, "wms", view), (256, 256))
                 for zoom in (16, 17):
-                    png(fetch(base, "wmts", tile(-73.5947141, 40.5710035, zoom)), (256, 256))
+                    png(fetch(base, "wmts", dict(tile(-73.5947141, 40.5710035, zoom), LAYER="updated")), (256, 256))
                 after = fetch(metrics, "metrics").decode()
                 for event, delta in (("ram_misses", 0), ("tile_hits", 2)):
                     name = f'cache_events_total{{event="{event}"}}'
@@ -159,7 +159,7 @@ warmup:
                 fetch(base, "wms", {"request": "private-text", "bbox": "private-location"},
                       token="private-secret", status=400)
                 stats = fetch(metrics, "metrics").decode()
-                assert "rustmap_catalogue_cells 2" in stats
+                assert "rustmap_catalogue_cells 3" in stats
                 assert "rustmap_cache_disk_active 1" in stats
                 assert 'operation="invalid",status="400"' in stats
                 assert "private-" not in stats
@@ -221,12 +221,13 @@ s63_sample:
 
     def check_ui(base, search=False):
         if args.browser:
-            from viewer import exercise, exercise_search, sync_playwright
+            from viewer import exercise, exercise_search, exercise_stats, sync_playwright
             with sync_playwright() as runtime:
                 browser = runtime.chromium.launch()
                 page = browser.new_page()
                 exercise(page, base + "/")
                 if search:
+                    exercise_stats(page, base + "/")
                     exercise_search(page, base + "/")
 
                     def change_revision(route):
@@ -234,8 +235,9 @@ s63_sample:
                         route.fulfill(response=r, headers={**r.headers, "x-enc-revision": "next"})
 
                     page.route("**/wm*s?*", change_revision)
-                    page.goto(base + "/viewer?layer=enc&mode=wmts")
+                    page.goto(base + "/viewer?layer=listed&mode=wmts")
                     page.wait_for_function("document.querySelector('#msg').innerText.includes('delivery changed')")
+                    assert not page.inner_text("#stats")
                 browser.close()
 
     t = tile(-73.5947141, 40.5710035, 16)
@@ -244,21 +246,20 @@ s63_sample:
     for _ in range(2):
         with start() as base:
             directory = json.loads(fetch(base, "layers"))
-            assert not directory["features"]
-            # Disabled routes use the router's default 404, without application headers.
-            try:
-                with urllib.request.urlopen(base + "/features/collections", timeout=5):
-                    raise AssertionError("Features enabled without opt-in")
-            except urllib.error.HTTPError as exc:
-                assert exc.code == 404
+            assert directory["features"]
+            for layer in directory["layers"]:
+                assert layer["features"] == (layer["id"] != test)
+                assert layer["kind"] != "Combined"
+            fetch(base, "cells/enc", status=404)
+            assert fetch(base, "viewer") == fetch(base, "")
             ids = {layer["id"] for layer in directory["layers"]}
-            assert ids == {"enc", "original", "listed", "updated", test}
+            assert ids == {"original", "listed", "updated", test}
             assert not directory["warnings"]
             assert set(cells(base, "listed")) == {b}
             assert set(cells(base, "original")) == {a}
             assert cells(base, "original")[a]["update"] == 0
-            assert cells(base, "enc")[a]["update"] == 1
-            assert set(cells(base, "enc")) == {a, b}
+            assert cells(base, "updated")[a]["update"] == 1
+            assert set(cells(base, "updated")) == {a}
             for service, version in (("WMS", "1.1.1"), ("WMS", "1.3.0"), ("WMTS", "1.0.0")):
                 body = fetch(base, service.lower(), dict(SERVICE=service, VERSION=version,
                                                        REQUEST="GetCapabilities"))
@@ -277,13 +278,15 @@ s63_sample:
                         box = node.find("{*}WGS84BoundingBox")
                         bounds = [float(v) for coord in box for v in coord.text.split()]
                     assert bounds == layer["bounds"]
-            for layer, update in (("updated", 1), ("original", 0), ("enc", 1)):
+            for layer, update in (("updated", 1), ("original", 0)):
                 png(fetch(base, "wmts", dict(t, LAYER=layer)), (256, 256))
                 query = dict(t, LAYER=layer, REQUEST="GetFeatureInfo", I=125, J=75,
                              INFOFORMAT="application/json", FEATURE_COUNT=10)
                 result = json.loads(fetch(base, "wmts", query))["features"][0]["properties"]
                 assert result["cell"] == a and result["update"] == update
             fetch(base, "wmts", dict(t, LAYER="unknown"), status=400)
+            fetch(base, "wmts", dict(t, LAYER="enc"), status=400)
+            fetch(base, "wmts", dict(query, LAYER="enc"), status=400)
             assert json.loads(fetch(base, "cache"))["limit"] == 16
             entries = {f.name: f.stat().st_mtime_ns for f in (root / "cache").iterdir()}
             if original_entries:
@@ -300,9 +303,22 @@ s63_sample:
                          LAYERS="listed,"+test, STYLES="", SRS="EPSG:4326",
                          BBOX="7.76,63.09,7.79,63.11", WIDTH=800, HEIGHT=600, FORMAT="image/png")
             png(fetch(base, "wms", mixed), (800, 600))
+            fetch(base, "wms", dict(mixed, LAYERS="enc"), status=400)
+            fetch(base, "wms", dict(mixed, LAYERS="enc", REQUEST="GetFeatureInfo", QUERY_LAYERS="enc",
+                                    X=400, Y=300, INFO_FORMAT="application/json"), status=400)
             assert {f.name: f.stat().st_mtime_ns for f in (root / "cache").iterdir()} == entries
     enabled = config.replace("wmts: true", "wmts: true\n  features: true")
-    with start(enabled) as base:
+    with start(config.replace("wmts: true", "wmts: true\n  features: false")) as base:
+        directory = json.loads(fetch(base, "layers"))
+        assert not directory["features"] and not any(l["features"] for l in directory["layers"])
+        for path in ("features/", "features/collections", "search.js"):
+            try:
+                urllib.request.urlopen(base + "/" + path, timeout=5)
+                raise AssertionError("Disabled route available: " + path)
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 404
+        check_ui(base)
+    with start() as base:
         check_features(base)
         check_ui(base, search=True)
     with start(config.replace("disk_mib: 16", "disk_mib: 1")) as base:
@@ -316,9 +332,13 @@ s63_sample:
     with start(config.replace("cache:", "warmup: {enabled: true}\ncache:\n  enabled: false")
                .replace(f"{root}/cache", f"{root}/unused/cache")) as base:
         assert json.loads(fetch(base, "cache")) == {}
-        png(fetch(base, "wmts", dict(t, LAYER="enc")), (256, 256))
+        png(fetch(base, "wmts", dict(t, LAYER="updated")), (256, 256))
         assert not (root / "unused").exists()
-    for area in ("longitude: 0, latitude: 0, zoom: 14",
+    area = "longitude: -73.5947141, latitude: 40.5710035, zoom: 16"
+    single = config.split("sources:")[0] + "sources:\n  updated: {directory: " + a + "}\n"
+    with start(single + "warmup: {enabled: true, areas: [{" + area + "}]}\n") as base:
+        assert [l["id"] for l in json.loads(fetch(base, "layers"))["layers"]] == ["updated"]
+    for area in (area, area + ", layer: enc", "longitude: 0, latitude: 0, zoom: 14, layer: updated",
                  "longitude: 0, latitude: 86, zoom: 14",
                  "longitude: 0, latitude: 0, zoom: 22",
                  "longitude: 0, latitude: 0, zoom: 14, layer: enc_s63_test"):
@@ -332,7 +352,7 @@ s63_sample:
             directory = json.loads(fetch(base, "layers"))
             assert test not in {layer["id"] for layer in directory["layers"]}
             assert any("S-63 sample unavailable" in w for w in directory["warnings"])
-            assert cells(base, "enc")[a]["update"] == 1
+            assert cells(base, "updated")[a]["update"] == 1
     for bad in ("  enc: {directory: base}", "  missing: {cell: absent.000}",
                 "  out: {directory: ..}", "  listed: {directory: base}"):
         try:
@@ -357,10 +377,10 @@ s63_sample:
     update.write_bytes(content.replace(b"US5NY1AI.001\x1f5\x1f1", b"US5NY1AI.001\x1f0\x1f1"))
     for _ in range(2):
         with start(enabled) as base:
-            assert set(cells(base, "enc")) == {b}
+            fetch(base, "cells/updated", status=404)
             assert cells(base, "original")[a]["update"] == 0
-            # Only US5NY1AI has ADMARE. Its cancellation affects the combined layer.
-            fetch(base, "features/collections/enc.ADMARE", status=404)
+            # Cancellation in one source leaves the other copy available.
+            fetch(base, "features/collections/updated.ADMARE", status=404)
             fetch(base, "features/collections/original.ADMARE")
     update.write_bytes(content)
     # Simulate a reissued base at update 1 with different content.
@@ -368,21 +388,20 @@ s63_sample:
     previous = original.read_bytes()
     original.write_bytes(previous.replace(b"US5NY1AI.000\x1f5\x1f0", b"US5NY1AI.000\x1f5\x1f1"))
     with start(enabled) as base:
-        assert set(cells(base, "enc")) == {b}
-        fetch(base, "features/collections/enc.ADMARE", status=404)
-        assert a in json.loads(fetch(base, "layers"))["warnings"][0]
-        assert a in json.loads(fetch(base, "cells/enc"))["warnings"][0]
-        check_ui(base)
+        assert not json.loads(fetch(base, "layers"))["warnings"]
+        for layer in ("updated", "original"):
+            assert cells(base, layer)[a]["update"] == 1
+            fetch(base, f"features/collections/{layer}.ADMARE")
     original.write_bytes(previous)
     with start() as base:
         assert not json.loads(fetch(base, "layers"))["warnings"]
-        assert cells(base, "enc")[a]["update"] == 1
+        assert cells(base, "updated")[a]["update"] == 1
     print("File configuration, layer selection, sample, cache and restart checks passed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--browser", action="store_true", help="Exercise conflict and WMS-only views in Chromium")
+    parser.add_argument("--browser", action="store_true", help="Exercise search, directory and WMS-only views in Chromium")
     parser.add_argument("--noaa", type=Path, required=True, help="Two-cell ENC_ROOT with only US5NY1BH listed in CATALOG.031")
     parser.add_argument("--asset", type=Path, required=True, help="Output of tools/sample.py")
     parser.add_argument("--server", type=Path, default=Path("target/release/enc-server"))

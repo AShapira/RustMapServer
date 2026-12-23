@@ -1018,6 +1018,15 @@ mod tests {
             bad.headers()["x-request-id"]
         );
         assert_eq!(get("/metrics").await.unwrap().status(), 404);
+        for path in ["/viewer", "/viewer?layer=&mode=wms"] {
+            let redirect = get(path).await.unwrap();
+            assert_eq!(redirect.status(), 307);
+            assert_eq!(redirect.headers()["location"], "./");
+        }
+        // With no ordinary layers, default-on search must stay unavailable.
+        for path in ["/features/", "/search.js", "/cells/enc"] {
+            assert_eq!(get(path).await.unwrap().status(), 404);
+        }
         let scrape = operations::scrape(State(rt.clone())).await;
         assert_eq!(scrape.status(), 200);
         let text = axum::body::to_bytes(scrape.into_body(), 65536)

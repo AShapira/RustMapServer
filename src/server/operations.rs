@@ -174,7 +174,8 @@ fn encode(rt: &Runtime) -> prometheus::Result<String> {
     families.extend(rt.workers.rejected.collect());
     let snapshot = rt.current();
     let registry = &snapshot.holdings.registry;
-    let ordinary = registry.layers.get(crate::ogc::OPEN);
+    // All named sources use the same decoded-cell cache and budget.
+    let ordinary = registry.layers.values().next();
     let (ram, budget) = ordinary.map_or((0, 0), |l| l.catalog.cache_usage());
     let store = rt.storage.store(cache::Part::Index);
     let warmup = rt.warmup.get();
@@ -206,8 +207,12 @@ fn encode(rt: &Runtime) -> prometheus::Result<String> {
         ),
         (
             "catalogue_cells",
-            "Active cells in the combined S-57 layer.",
-            ordinary.map_or(0, |l| l.catalog.cells().len()) as u64,
+            "Active S-57 cells summed across named sources, counting each source independently.",
+            registry
+                .layers
+                .values()
+                .map(|l| l.catalog.cells().len() as u64)
+                .sum(),
         ),
         (
             "catalogue_warnings",

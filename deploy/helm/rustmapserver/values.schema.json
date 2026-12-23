@@ -50,6 +50,7 @@
         "server": {
           "type": "object",
           "properties": {
+            "features": {"type": "boolean"},
             "workers": {"type": "integer", "minimum": 1, "maximum": 64},
             "queue_size": {"type": "integer", "minimum": 0, "maximum": 1024},
             "queue_timeout_ms": {"type": "integer", "minimum": 1, "maximum": 60000},

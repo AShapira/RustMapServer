@@ -58,7 +58,7 @@ COPY --from=build /native/licenses/ /usr/share/doc/enc-server/native/
 COPY deploy/image/config.yaml /config/config.yaml
 COPY LICENSE NOTICE.md DejaVu-LICENSE.txt deploy/image/IHO-TEST-NOTICE.txt /usr/share/doc/enc-server/
 COPY portrayal/upstream/COPYING portrayal/upstream/manifest.json /usr/share/doc/enc-server/portrayal/
-ARG VERSION=0.3.0
+ARG VERSION=0.4.0
 ARG REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/AShapira/RustMapServer" \
       org.opencontainers.image.url="https://github.com/AShapira/RustMapServer/releases/tag/${VERSION}" \

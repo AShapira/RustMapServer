@@ -1,6 +1,6 @@
 # Source for RustMapServer releases
 
-The corresponding source archive for 0.3.0 is `RustMapServer-0.3.0-source.tar.gz`. It contains the project, locked Rust crates and Cargo source configuration, plus the GDAL and PROJ source tarballs under `native-sources/`. Automatic GitHub downloads contain only the Git tree. See the [release list](https://github.com/AShapira/RustMapServer/releases) for published versions.
+The corresponding source archive for 0.4.0 is `RustMapServer-0.4.0-source.tar.gz`. It contains the project, locked Rust crates and Cargo source configuration, plus the GDAL and PROJ source tarballs under `native-sources/`. Automatic GitHub downloads contain only the Git tree. See the [release list](https://github.com/AShapira/RustMapServer/releases) for published versions.
 
 ## Build the server
 
@@ -21,8 +21,8 @@ The build verifies the SHA-256 hashes in [native.sh](../deploy/image/native.sh),
 
 ```sh
 mkdir -p target/audit
-podman build -f Containerfile -t localhost/rustmapserver:0.3.0 .
-podman save -o target/audit/release.tar localhost/rustmapserver:0.3.0
+podman build -f Containerfile -t localhost/rustmapserver:0.4.0 .
+podman save -o target/audit/release.tar localhost/rustmapserver:0.4.0
 sh tools/scan-tools.sh target/audit/bin
 export PATH="$PWD/target/audit/bin:$PATH"
 grype db update

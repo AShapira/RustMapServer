@@ -1,5 +1,6 @@
 """Smoke test a running YAML deployment with Playwright and Chromium."""
 import argparse
+import re
 from urllib.parse import urlencode, urlsplit
 
 from playwright.sync_api import sync_playwright
@@ -22,6 +23,7 @@ def exercise(page, base):
     page.wait_for_selector("#list a")
     site = page.request.get(base + "layers").json()
     ids = [layer["id"] for layer in site["layers"]]
+    assert "enc" not in ids and "All charts" not in page.inner_text("#list")
     assert page.locator("#list a").count() == len(ids)
     assert page.locator("#services a").count() == 2 + site["wmts"] + site["features"]
     for link in page.locator("#services a").all():
@@ -35,6 +37,19 @@ def exercise(page, base):
         assert warning in page.inner_text("#notice")
     page.fill("#filter", ids[0])
     assert page.locator("#list a").count()
+    link = page.locator("#list a").first
+    assert link.get_attribute("rel") == "noopener"
+    target = base + link.get_attribute("href")
+    with page.expect_popup() as popup:
+        link.click()
+    tab = popup.value
+    tab.wait_for_url(target)
+    assert tab.evaluate("window.opener === null")
+    tab.close()
+    assert page.url == base and page.input_value("#filter") == ids[0]
+    page.goto(base + "viewer?layer=enc")
+    page.get_by_text("Layer unavailable.", exact=False).wait_for()
+    assert page.is_visible("#home")
     for layer in ids:
         data = page.request.get(base + "cells/" + layer).json()
         cells = [c["id"] for c in data["cells"] if c["center"]]
@@ -60,6 +75,16 @@ def exercise(page, base):
                                           && document.querySelector('#chart').width>300""")
                 assert not page.inner_text("#msg"), (layer, cell, mode)
                 assert page.get_attribute("#" + mode, "aria-pressed") == "true"
+                count = "1 image" if mode == "wms" else r"[1-9]\d* tiles?"
+                assert re.fullmatch(r"Response \d+ ms · " + count + r" · [\d.]+ (?:KiB|MiB|B)",
+                                    page.inner_text("#stats"))
+                if len(data["cells"]) == 1:
+                    assert page.inner_text("#catalogue").endswith("1 cell")
+                if sample:
+                    assert page.is_hidden("#disk")
+                elif (cache := page.request.get(base + "cache").json()):
+                    page.wait_for_function("limit => document.querySelector('#disk').innerText.endsWith('/ '+limit+' MiB')",
+                                           arg=cache["limit"])
                 if sample and mode == "wmts":
                     assert "SSE 25" in page.inner_text("#warnings")
                 with page.expect_response(lambda r: "GetFeatureInfo" in r.url) as result:
@@ -73,6 +98,42 @@ def exercise(page, base):
                 page.keyboard.press("Escape")
                 print(layer, cell, mode, "OK")
     assert not problems, problems
+
+
+def exercise_stats(page, base):
+    """Only the successful view contributes images, including after retries."""
+    attempts = 0
+
+    def retry(route):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            route.fulfill(status=503, body="busy")
+        else:
+            route.continue_()
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.route("**/wms?*", retry)
+    page.goto(base + "viewer?layer=listed&mode=wms")
+    page.wait_for_function("document.querySelector('#stats').textContent.includes('1 image')")
+    assert attempts >= 2 and int(page.inner_text("#stats").split()[1]) >= 130
+    page.wait_for_selector("#disk")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.unroute("**/wms?*", retry)
+    page.set_viewport_size({"width": 1142, "height": 974})
+    page.wait_for_function("document.querySelector('#chart').width === 1142")
+    assert page.evaluate("document.querySelector('footer').scrollWidth <= innerWidth")
+    if page.is_visible("#wmts"):
+        page.evaluate("""() => {
+          for (const id of ['plus','minus','wms','wmts']) document.getElementById(id).click();
+        }""")
+        page.wait_for_function("document.querySelector('#stats').textContent.includes(' tiles')")
+    last = page.inner_text("#stats")
+    page.route("**/wms?*", lambda route: route.fulfill(status=500, body="error"))
+    page.click("#wms")
+    page.get_by_text("Map unavailable.", exact=False).wait_for()
+    assert page.inner_text("#stats") == last
+    page.unroute("**/wms?*")
 
 
 def exercise_search(page, base):

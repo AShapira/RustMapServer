@@ -1,6 +1,6 @@
 image:
   repository: artifactory.intra.example/docker-local/rustmapserver
-  tag: "0.3.0"
+  tag: "0.4.0"
   pullPolicy: IfNotPresent
 imagePullSecrets:
   - name: artifactory-pull
@@ -24,7 +24,7 @@ config:
     listen: "0.0.0.0:8080"
     public_url: "https://charts.intra.example"
     wmts: true
-    features: false
+    features: true
   cache:
     enabled: true
     directory: /cache/s57

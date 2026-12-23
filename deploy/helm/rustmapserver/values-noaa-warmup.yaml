@@ -4,13 +4,13 @@ config:
   warmup:
     enabled: true
     areas:
-      - {longitude: -74.0, latitude: 40.67, zoom: 14}
-      - {longitude: -122.435, latitude: 37.81, zoom: 14}
-      - {longitude: -122.35, latitude: 47.60, zoom: 14}
-      - {longitude: -71.045, latitude: 42.35, zoom: 14}
-      - {longitude: -76.305, latitude: 36.91, zoom: 14}
-      - {longitude: -80.135, latitude: 25.77, zoom: 14}
-      - {longitude: -118.265, latitude: 33.73, zoom: 14}
-      - {longitude: -76.575, latitude: 39.26, zoom: 14}
-      - {longitude: -73.69, latitude: 40.61, zoom: 15}
-      - {longitude: -90.055, latitude: 29.945, zoom: 14}
+      - {layer: noaa, longitude: -74.0, latitude: 40.67, zoom: 14}
+      - {layer: noaa, longitude: -122.435, latitude: 37.81, zoom: 14}
+      - {layer: noaa, longitude: -122.35, latitude: 47.60, zoom: 14}
+      - {layer: noaa, longitude: -71.045, latitude: 42.35, zoom: 14}
+      - {layer: noaa, longitude: -76.305, latitude: 36.91, zoom: 14}
+      - {layer: noaa, longitude: -80.135, latitude: 25.77, zoom: 14}
+      - {layer: noaa, longitude: -118.265, latitude: 33.73, zoom: 14}
+      - {layer: noaa, longitude: -76.575, latitude: 39.26, zoom: 14}
+      - {layer: noaa, longitude: -73.69, latitude: 40.61, zoom: 15}
+      - {layer: noaa, longitude: -90.055, latitude: 29.945, zoom: 14}

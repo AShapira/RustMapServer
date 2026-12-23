@@ -118,15 +118,6 @@ pub(super) fn read_exchange(
     parts: &mut [(u32, Vec<u8>)],
     features: bool,
 ) -> Result<Option<Cell>, String> {
-    read_version(id, parts, features, &mut None)
-}
-
-pub(super) fn read_version(
-    id: &str,
-    parts: &mut [(u32, Vec<u8>)],
-    features: bool,
-    cancelled: &mut Option<(u32, u32)>,
-) -> Result<Option<Cell>, String> {
     if !cell_id(id) || parts.first().map(|p| p.0) != Some(0) {
         return Err(format!("Missing or invalid base for {id}"));
     }
@@ -195,7 +186,6 @@ pub(super) fn read_version(
         return Err(format!("Invalid chart records in {id}"));
     }
     if edition == 0 {
-        *cancelled = Some((base_header.edition, expected));
         return Ok(None);
     }
     if h.depth_unit != Some(1) {
