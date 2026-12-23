@@ -4,6 +4,24 @@ use super::topology::Subset;
 use super::{codes, number, position_key, Feature, Geometry, Painter, Pixel, Shape};
 use crate::render::geometry::path_from_parts;
 
+use crate::presentation::{Boundaries, ContourLabels, DisplaySettings};
+
+fn depth_color(
+    low: Option<f64>,
+    high: Option<f64>,
+    s: &DisplaySettings,
+    safety: f64,
+) -> &'static str {
+    match low {
+        None => "NODTA",
+        Some(d) if d < 0. && high.is_none_or(|h| h <= 0.) => "DEPIT",
+        Some(d) if d < safety && (s.depth_shades == 2 || d < s.shallow_contour) => "DEPVS",
+        Some(d) if d < safety => "DEPMS",
+        Some(d) if s.depth_shades == 4 && d < s.deep_contour => "DEPMD",
+        _ => "DEPDW",
+    }
+}
+
 impl Painter<'_> {
     pub(super) fn conditional(&mut self, procedure: &str, f: &Feature, shape: &Shape) {
         let p = shape.anchor;
@@ -13,16 +31,17 @@ impl Painter<'_> {
                     return self.line(shape, "DEPCN", 1., "SOLD");
                 }
                 let dredged = f.class == "DRGARE";
-                let color = match number(f, "DRVAL1") {
-                    None if dredged => "DEPMD",
-                    None => "NODTA",
-                    Some(d) if d < 0. => "DEPIT",
-                    Some(d) if d < 2. => "DEPVS",
-                    Some(d) if d < 5. => "DEPMS",
-                    Some(d) if d < 10. => "DEPMD",
-                    _ => "DEPDW",
-                };
+                let safety = self.contour.unwrap_or(self.settings.safety_contour);
+                let color = depth_color(
+                    number(f, "DRVAL1"),
+                    number(f, "DRVAL2"),
+                    self.settings,
+                    safety,
+                );
                 self.fill(shape, color);
+                if self.settings.shallow_pattern && matches!(color, "DEPVS" | "DEPMS") {
+                    self.pattern(shape, "DIAMOND1")
+                }
                 if dredged {
                     self.pattern(shape, "DRGARE01");
                     self.line(shape, "CHGRF", 1., "DASH");
@@ -31,7 +50,36 @@ impl Painter<'_> {
             "DEPCNT02" => {
                 let safe = super::safety_contour(f, self.contour);
                 let (token, width) = if safe { ("DEPSC", 2.) } else { ("DEPCN", 1.) };
-                if shape.native.is_some() {
+                if self.settings.contour_labels == ContourLabels::All
+                    || (safe && self.settings.contour_labels == ContourLabels::Safety)
+                {
+                    if let Some(d) = super::visibility::contour_value(f) {
+                        let value = self.settings.depth_units.convert(d);
+                        let text = format!("{value:.1}").trim_end_matches(".0").to_owned();
+                        for part in shape.strokes(Subset::All).0 {
+                            let mut next = 36.;
+                            for edge in part.windows(2) {
+                                let [a, b] = [edge[0], edge[1]];
+                                let dx = b[0] - a[0];
+                                let dy = b[1] - a[1];
+                                let length = dx.hypot(dy);
+                                if length == 0. {
+                                    continue;
+                                }
+                                while next < length {
+                                    self.label(
+                                        text.clone(),
+                                        [a[0] + dx * next / length, a[1] + dy * next / length - 2.],
+                                        token,
+                                    );
+                                    next += 240.;
+                                }
+                                next -= length;
+                            }
+                        }
+                    }
+                }
+                if shape.native.is_some() && self.settings.low_accuracy {
                     self.strokes = Subset::Normal;
                     self.line(shape, token, width, "SOLD");
                     self.strokes = Subset::Low;
@@ -63,7 +111,9 @@ impl Painter<'_> {
             name if name.starts_with("WRECKS") && shape.path.is_none() => {
                 let depth = number(f, "VALSOU");
                 let glyph = match depth {
-                    Some(d) if d < 5. => "DANGER51",
+                    Some(d) if d <= self.contour.unwrap_or(self.settings.safety_contour) => {
+                        "DANGER51"
+                    }
                     Some(_) => "DANGER52",
                     None if codes(f, "CATWRK", &[1]) && codes(f, "WATLEV", &[3]) => "WRECKS04",
                     None if codes(f, "CATWRK", &[4, 5]) || codes(f, "WATLEV", &[1, 2, 4, 5]) => {
@@ -77,7 +127,9 @@ impl Painter<'_> {
                         self.symbol("WRECKS07", p, 0.);
                     }
                     self.sounding(f, z, p);
-                    self.label("Wk".into(), [p[0] + 18., p[1]], "CHBLK");
+                    if self.settings.label(0) {
+                        self.label("Wk".into(), [p[0] + 18., p[1]], "CHBLK");
+                    }
                 }
             }
             name if name.starts_with("WRECKS") || name.starts_with("OBSTRN") => {
@@ -90,7 +142,11 @@ impl Painter<'_> {
             name if name.starts_with("RESARE") || name.starts_with("RESTRN") => {
                 let area = name.starts_with("RESARE");
                 if area {
-                    self.line(shape, "CHMGD", 2., "DASH");
+                    if self.settings.boundaries == Boundaries::Symbolized {
+                        self.complex_line(shape, "RESARE51")
+                    } else {
+                        self.line(shape, "CHMGD", 2., "DASH")
+                    }
                 }
                 if let Some(glyph) = restriction(f, area) {
                     self.symbol(glyph, p, 0.);
@@ -142,7 +198,11 @@ impl Painter<'_> {
                     self.complex_line(shape, "LOWACC21");
                     return;
                 }
-                self.strokes = Subset::Normal;
+                self.strokes = if self.settings.low_accuracy {
+                    Subset::Normal
+                } else {
+                    Subset::All
+                };
                 let (width, style) = if !construction {
                     if f.class == "COALNE" && codes(f, "CONRAD", &[1]) {
                         self.line(shape, "CHMGF", 3., "SOLD");
@@ -158,10 +218,13 @@ impl Painter<'_> {
                     (2., "SOLD")
                 };
                 self.line(shape, "CSTLN", width, style);
-                self.strokes = Subset::Low;
-                self.complex_line(shape, "LOWACC21");
+                if self.settings.low_accuracy {
+                    self.strokes = Subset::Low;
+                    self.complex_line(shape, "LOWACC21");
+                }
                 self.strokes = Subset::All;
             }
+            "DATCVR01" => self.complex_line(shape, "SCLBDY51"),
             _ => {
                 if shape.path.is_none() {
                     self.symbol("QUESMRK1", p, 0.)
@@ -176,15 +239,16 @@ impl Painter<'_> {
         if !original.is_finite() {
             return;
         }
-        let mut depth = if original > 40000. {
-            99999.
-        } else if original < -1000. {
-            0.
+        let depth = self
+            .settings
+            .depth_units
+            .convert(original)
+            .clamp(-9999., 99999.);
+        let prefix = if original <= self.settings.safety_depth {
+            "SOUNDS"
         } else {
-            original
+            "SOUNDG"
         };
-        depth += if depth > 0. { 0.01 } else { -0.01 };
-        let prefix = if depth <= 5. { "SOUNDS" } else { "SOUNDG" };
         let inaccurate = (2..10).contains(&self.quapos);
         let mut glyph = |suffix: &str| self.symbol(&format!("{prefix}{suffix}"), p, 0.);
         if codes(f, "TECSOU", &[6]) {
@@ -194,7 +258,7 @@ impl Painter<'_> {
             glyph("C2");
         }
         let whole = depth.abs() as u32;
-        let fraction = (depth.abs().fract() * 10.) as u32;
+        let fraction = ((depth.abs() * 10. + 1e-7) as u32) % 10;
         if depth.abs() < 31. {
             if whole >= 10 {
                 glyph(&format!("2{}", whole / 10));
@@ -219,6 +283,35 @@ impl Painter<'_> {
         }
         if depth < 0. {
             glyph("A1");
+        }
+    }
+
+    // Full sector legs can cross the view even when the light is well outside
+    // the symbol gutter. Clip before dashing at large zoom levels.
+    pub(super) fn full_sector_lines(&mut self, f: &Feature, p: [f64; 2]) {
+        let Some((a, b)) = number(f, "SECTR1").zip(number(f, "SECTR2")) else {
+            return;
+        };
+        if (b - a).rem_euclid(360.) < 1. || codes(f, "CATLIT", &[8, 9, 11]) {
+            return;
+        }
+        let length = number(f, "VALNMR")
+            .filter(|r| *r > 0.)
+            .map_or(25. / 0.28, |r| r * 1852. / self.metres_per_pixel);
+        let bounds = [
+            -2.,
+            -2.,
+            self.canvas.width() as f64 + 2.,
+            self.canvas.height() as f64 + 2.,
+        ];
+        for bearing in [a, b] {
+            let angle = (bearing + 180.).to_radians();
+            let end = [p[0] + length * angle.sin(), p[1] - length * angle.cos()];
+            if let Some([start, end]) = super::geometry::clip_segment(p, end, bounds) {
+                if let Some(path) = path_from_parts(&[vec![start, end]], false) {
+                    self.stroke(&path, "CHBLK", 0.7, "DASH");
+                }
+            }
         }
     }
 
@@ -293,17 +386,23 @@ impl Painter<'_> {
                     );
                 }
                 if sweep < 360. {
-                    let legs = [
-                        vec![p, ray(start, 25. / 0.28)],
-                        vec![p, ray(start + sweep, 25. / 0.28)],
-                    ];
-                    if let Some(path) = path_from_parts(&legs, false) {
-                        self.stroke(&path, "CHBLK", 0.7, "DASH");
+                    if self.settings.full_sectors {
+                        self.full_sector_lines(f, p.map(f64::from));
+                    } else {
+                        let legs = [
+                            vec![p, ray(start, 25. / 0.28)],
+                            vec![p, ray(start + sweep, 25. / 0.28)],
+                        ];
+                        if let Some(path) = path_from_parts(&legs, false) {
+                            self.stroke(&path, "CHBLK", 0.7, "DASH");
+                        }
                     }
                 }
             }
         }
-        self.label(light_description(f), [p[0] + 19., p[1] - 10.], "CHBLK");
+        if self.settings.label(23) {
+            self.label(light_description(f), [p[0] + 19., p[1] - 10.], "CHBLK");
+        }
     }
 }
 
@@ -392,4 +491,27 @@ fn light_description(f: &Feature) -> String {
         _ => {}
     }
     label.trim().to_string()
+}
+
+#[test]
+fn depth_bands_use_the_selected_contour_and_keep_drying_areas() {
+    let s = DisplaySettings {
+        depth_shades: 4,
+        safety_contour: 8.,
+        ..Default::default()
+    };
+    let color = |z| depth_color(Some(z), None, &s, 10.);
+    assert_eq!(color(-1.), "DEPIT");
+    assert_eq!(color(1.9), "DEPVS");
+    assert_eq!(color(2.), "DEPMS");
+    assert_eq!(color(9.), "DEPMS");
+    assert_eq!(color(10.), "DEPMD");
+    assert_eq!(color(30.), "DEPDW");
+    let s = DisplaySettings {
+        depth_shades: 2,
+        ..s
+    };
+    assert_eq!(depth_color(Some(9.), None, &s, 10.), "DEPVS");
+    assert_eq!(depth_color(Some(10.), None, &s, 10.), "DEPDW");
+    assert_eq!(depth_color(None, None, &s, 10.), "NODTA");
 }

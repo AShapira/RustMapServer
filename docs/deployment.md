@@ -1,6 +1,6 @@
 # Running RustMapServer in an air-gapped network
 
-Use the same version of the image and deployment files. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.4.0` or build the [matching source](source.md) with `podman build -f Containerfile -t localhost/rustmapserver:0.4.0 .`. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
+Use the same version of the image and deployment files. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.5.0` or build the [matching source](source.md) with `podman build -f Containerfile -t localhost/rustmapserver:0.5.0 .`. The build includes the renderer, chart symbols, fonts, viewer, GDAL data and feature dictionary. Infrastructure supplies the release image in internal Artifactory, plus an NGINX image for Compose. The air-gapped site needs no source checkout, package downloads, external map service or identity provider. Use the site's trusted registry CA, credentials and immutable release references.
 
 Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. File mode is independent of the legacy CLI options.
 
@@ -69,6 +69,23 @@ YAML mode supports the following optional fields under `server`. Put them under 
 | `delivery` | `auto` | Delivery identifier for logs and `X-ENC-Revision`, 1 to 64 ASCII letters, digits, dots, hyphens or underscores. |
 
 For ordinary WMTS tiles, only a cache miss that needs a new draw waits for a worker. Concurrent tile lookups are also capped at eight times the worker count. File-mode deployments attach a request ID and catalogue revision to responses. See [logging settings](operations.md#logs) for the environment variables.
+
+## Presentation
+
+With no presentation overrides, all image services and new viewers use the built-in Standard Display. Add named options alongside `server` and `sources` in YAML or under `config.presentation` in Helm.
+
+```yaml
+presentation:
+  profiles:
+    survey:
+      show_groups: [soundings, depth_contours]
+      quality: true
+      text: important
+```
+
+This example adds the `survey` style to each layer. Set `presentation.default_profile: survey` to select it for everyone on first use. Validate spelling and units against the [API reference](presentation-api.md). Restart each replica with the same settings and verify `GET /presentation` and the advertised styles. When assigning a manual delivery identifier, change it for the new delivery.
+
+Allow the viewer to load `presentation`, `presentation.js` and `presentation.css` under the same URL prefix. Preserve query parameters and `X-ENC-Presentation`, `X-ENC-Revision` and `X-ENC-Warnings` through the reverse proxy. Continue to respect the server's cache-control headers.
 
 ## Cache
 

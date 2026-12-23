@@ -141,6 +141,8 @@ pub(super) fn read_exchange(
         return Ok(None);
     }
     let (mut expected, mut edition) = (base_header.update, base_header.edition);
+    let mut prior = None;
+    let last = updates.last().map(|p| p.0);
     for (number, bytes) in updates {
         let original_name = format!("{id}.{number:03}");
         // GDAL enumerates siblings from .001 even for reissued bases. Give
@@ -152,6 +154,15 @@ pub(super) fn read_exchange(
         } else {
             format!("included-{original_name}")
         };
+        // Only the preceding edition state is needed. Read it before registering
+        // the last update, while GDAL still sees just the earlier siblings.
+        if features && pending && Some(*number) == last {
+            let before = dataset(&base_path, true)?;
+            if header(&before)?.update != expected {
+                return Err("Incomplete update for review".into());
+            }
+            prior = Some(read_features(&before)?);
+        }
         let path = dir.join(virtual_name);
         let guard = gdal::vsi::create_mem_file_from_ref(&path, bytes)
             .map_err(|_| "Cannot register update in GDAL memory")?;
@@ -231,6 +242,9 @@ pub(super) fn read_exchange(
             exclusions,
             classes,
         },
+        corrections: prior
+            .map(|before| changes(&before, &features))
+            .unwrap_or_default(),
         features,
     }))
 }
@@ -452,4 +466,69 @@ fn complete_edges(features: &mut Vec<Feature>) {
         points.push(end);
         true
     });
+}
+
+// Compare complete multipart records, including geometry changes from updated edges.
+fn changes(before: &[Feature], after: &[Feature]) -> Vec<Feature> {
+    fn records(fs: &[Feature]) -> BTreeMap<(&str, &str), Vec<&Feature>> {
+        let mut result = BTreeMap::new();
+        for f in fs {
+            if f.class.len() != 6 || f.class.starts_with("M_") {
+                continue;
+            }
+            if let Some(id) = f.attributes.get("RCID") {
+                result
+                    .entry((f.class.as_str(), id.as_str()))
+                    .or_insert_with(Vec::new)
+                    .push(f);
+            }
+        }
+        result
+    }
+    let mut previous = records(before);
+    let mut out = vec![];
+    let mut mark = |f: &Feature, kind: &str| {
+        out.push(Feature {
+            class: f.class.clone(),
+            geometry: f.geometry.clone(),
+            attributes: BTreeMap::from([("change".into(), kind.into())]),
+        })
+    };
+    for (key, current) in records(after) {
+        let kind = match previous.remove(&key) {
+            None => "added",
+            Some(old) if old == current => continue,
+            Some(_) => "modified",
+        };
+        for f in current {
+            mark(f, kind)
+        }
+    }
+    for f in previous.into_values().flatten() {
+        mark(f, "deleted")
+    }
+    out
+}
+
+#[test]
+fn review_tracks_changed_multipart_records_and_only_retains_change_metadata() {
+    let part = |id: &str, x: f64| Feature {
+        class: "SOUNDG".into(),
+        geometry: Geometry::Point([x, 0., 1.]),
+        attributes: BTreeMap::from([("RCID".into(), id.into()), ("INFORM".into(), "note".into())]),
+    };
+    let before = [part("1", 1.), part("1", 2.), part("2", 3.), part("3", 4.)];
+    let after = [part("1", 1.), part("1", 2.1), part("2", 3.), part("4", 5.)];
+    let marks = changes(&before, &after);
+    assert_eq!(marks.len(), 4);
+    assert_eq!(marks[3].geometry, before[3].geometry);
+    for (f, kind) in marks
+        .iter()
+        .zip(["modified", "modified", "added", "deleted"])
+    {
+        assert_eq!(
+            f.attributes,
+            BTreeMap::from([("change".into(), kind.into())])
+        );
+    }
 }

@@ -1,6 +1,6 @@
 //! Pixel hit testing against the same source geometry and portrayal rules as the map.
 //! A pick inspects the chart object, not glyphs in the final bitmap.
-use super::{selected_contour, visible_rule, Catalogue, Cell, Geometry, Map, Projection};
+use super::{Catalogue, Cell, Context, Geometry, Map, Projection};
 use crate::chart::Polygon;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -19,6 +19,7 @@ pub struct Hit {
     pub distance_px: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub depth_m: Option<f64>,
+    pub safety_contour_m: Option<f64>,
     #[serde(flatten)]
     pub fields: BTreeMap<String, String>,
     #[serde(skip)]
@@ -127,9 +128,11 @@ impl<'a> Pick<'a> {
             self.hits.clear();
         }
         let scale = self.map.scale();
-        let contour = selected_contour(cell);
+        let context = Context::new(cell, &self.map.settings, scale);
         for f in &cell.features {
-            let Some((_, priority)) = visible_rule(self.catalogue, f, contour, scale) else {
+            let Some(super::visibility::Selection { priority, .. }) =
+                context.select(self.catalogue, f)
+            else {
                 continue;
             };
             let (kind, dist, point, depth, group) = match &f.geometry {
@@ -197,6 +200,7 @@ impl<'a> Pick<'a> {
                     geometry_type: kind,
                     point,
                     depth_m: depth,
+                    safety_contour_m: context.contour,
                     fields,
                     rank,
                     distance_px: (dist * 100.).round() / 100.,
@@ -219,6 +223,7 @@ mod tests {
             crs: Crs::Geographic,
             width: 200,
             height: 200,
+            settings: Default::default(),
             background: None,
             palette: Palette::Day,
         }
@@ -251,13 +256,17 @@ mod tests {
 
     #[test]
     fn identify_respects_scale_coverage_and_cell_order_across_dateline() {
-        let map = map();
+        let mut map = map();
+        std::sync::Arc::make_mut(&mut map.settings)
+            .show_groups
+            .insert("soundings".into());
         let point = Feature {
             class: "SOUNDG".to_string(),
             geometry: Geometry::Point([-179.895, 0.995, 4.2]),
             attributes: BTreeMap::new(),
         };
         let mut cell = Cell {
+            corrections: vec![],
             meta: CellMeta {
                 classes: vec![],
                 id: "AA123456".into(),

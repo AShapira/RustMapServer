@@ -3,6 +3,7 @@ mod cache;
 mod chart;
 mod config;
 mod ogc;
+mod presentation;
 mod protected;
 mod render;
 mod server;

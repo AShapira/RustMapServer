@@ -9,9 +9,14 @@ pub struct Layer<'a> {
     pub queryable: bool,
 }
 
-pub fn document(v: Version, layers: &[Layer], base: &str) -> String {
+pub fn document(
+    v: Version,
+    layers: &[Layer],
+    base: &str,
+    profiles: &crate::presentation::Presentation,
+) -> String {
     if v == Version::Wmts {
-        return wmts(layers, base);
+        return wmts(layers, base, profiles);
     }
     let modern = v == Version::Wms130;
     let root = if modern {
@@ -106,7 +111,10 @@ pub fn document(v: Version, layers: &[Layer], base: &str) -> String {
             )
             .unwrap();
         }
-        for style in ["day", "dusk", "night"] {
+        for style in ["day", "dusk", "night"]
+            .into_iter()
+            .chain(profiles.profiles.keys().map(String::as_str))
+        {
             write!(
                 xml,
                 "<Style><Name>{style}</Name><Title>{style}</Title></Style>"
@@ -119,7 +127,7 @@ pub fn document(v: Version, layers: &[Layer], base: &str) -> String {
     xml
 }
 
-fn wmts(layers: &[Layer], base: &str) -> String {
+fn wmts(layers: &[Layer], base: &str, profiles: &crate::presentation::Presentation) -> String {
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8"?><Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.0.0"><ows:ServiceIdentification><ows:Title>Electronic navigational chart tiles</ows:Title><ows:ServiceType>OGC WMTS</ows:ServiceType><ows:ServiceTypeVersion>1.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata>"#,
     );
@@ -133,7 +141,10 @@ fn wmts(layers: &[Layer], base: &str) -> String {
     for layer in layers {
         let [w, s, e, n] = layer.bounds;
         write!(xml,"<Layer><ows:Title>{}</ows:Title><ows:WGS84BoundingBox><ows:LowerCorner>{w} {s}</ows:LowerCorner><ows:UpperCorner>{e} {n}</ows:UpperCorner></ows:WGS84BoundingBox><ows:Identifier>{}</ows:Identifier>",escape(layer.title),escape(layer.name)).unwrap();
-        for style in ["day", "dusk", "night"] {
+        for style in ["day", "dusk", "night"]
+            .into_iter()
+            .chain(profiles.profiles.keys().map(String::as_str))
+        {
             write!(
                 xml,
                 r#"<Style isDefault="{}"><ows:Identifier>{style}</ows:Identifier></Style>"#,

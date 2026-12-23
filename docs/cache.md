@@ -52,11 +52,19 @@ On SELinux hosts use storage already labeled for the container or arrange approp
 ## What happens during use
 
 - **Index.** The server still enumerates the delivery and reads each numbered member in order. Matching SHA-256 chain digests and import versions allow reuse of validated coverage, exclusions, scale, edition and update metadata or a cancellation. File handles and the spatial tree are rebuilt. An unchanged restart still costs source I/O.
-- **Cells.** On a RAM miss, verify the source against the live catalogue. Reuse ordered features, numerical coordinates including sounding depths, attributes and completed edges. Recalculate the RAM charge. A miss falls back to GDAL. WMS always draws a fresh viewport.
+- **Cells.** On a RAM miss, verify the source against the live catalogue. Reuse ordered features, numerical coordinates including sounding depths, attributes, completed edges and the separate latest-correction overlay. Recalculate the RAM charge. A miss falls back to GDAL. WMS always draws a fresh viewport.
 - **Tiles.** Concurrent public requests can share one 640 × 640 draw for an aligned 2 × 2 tile group above zoom zero. Each requested 256 × 256 PNG has its own key. Only requested tiles are saved. Zoom zero uses one tile. In-flight work is bounded and shared across authorized callers only.
 - **Protected layers.** Pure S-63 and mixed requests bypass persistent caches. They retain seat checks, grants and warning banners. Shared import and rendering code never writes chart data. Every request checks authorization before lookup. Client and proxy response caching stays disabled.
 - **Updates.** Restart file-mode deployments to pick up new source paths. In CLI mode supply immutable versioned directories or ZIPs and send SIGHUP after switching deliveries. Changed cells get fresh keys. The complete catalogue fingerprint and portrayal revision invalidate tiles, including neighbors affected by labels or coverage changes. A late write remains tied to its original generation. Preserve the current source until outstanding requests finish. A bad update keeps the previous public catalogue. Existing access and S-63 suspension rules still apply.
 - **Storage.** Files are disposable versioned binary records with bounded lengths and checksums. Successful writes publish by same-directory rename. One writer accounts for temporary space and evicts least recently used entries, preferring cells and tiles over index records. Recency is process-local. Oversized records, low space, corruption or failed writes fall back to verified inputs. Invalid source data still fails validation. The disk budget cannot make a single cell fit an undersized RAM budget.
+
+## Presentation and tile identity
+
+The cache key includes the chart generation, renderer revision and assets, palette, full resolved presentation settings, effective UTC viewing date and tile coordinates. Ordered sets remove differences in list order. Two style names with the same effective values can share the same tile. The public tile record stores the contour and correction summary with the PNG so a hit supplies the same `X-ENC-Presentation` header.
+
+Only settings matching a [configured or built-in profile](presentation-api.md) are eligible for disk tiles. Arbitrary overrides still use the public decoded-cell cache and can share identical concurrent renders. This limits the number of persistent variations from user input. A new UTC day selects new keys for profiles that follow today. Older entries leave through normal eviction.
+
+Latest-correction review adds a previous-state comparison when decoding updated cells. Allow memory for temporary GDAL data, two feature sets during comparison and per-draw depth indexes alongside the configured retained-cell budget.
 
 ## Historical NOAA cache benchmark
 

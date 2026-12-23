@@ -101,7 +101,7 @@ impl Projection<'_> {
         ]
     }
 
-    fn polygon(&self, polygon: &Polygon) -> Vec<Vec<Pixel>> {
+    pub(super) fn polygon(&self, polygon: &Polygon) -> Vec<Vec<Pixel>> {
         let bounds = self.clip_rect();
         polygon
             .iter()
@@ -151,30 +151,11 @@ impl Projection<'_> {
         let mut a = self.pixel(*first);
         for point in &vertices[1..] {
             let b = self.pixel(*point);
-            let delta = [b[0] - a[0], b[1] - a[1]];
-            let mut lo = 0f64;
-            let mut hi = 1f64;
-            for axis in 0..2 {
-                if delta[axis] == 0. {
-                    if a[axis] < bounds[axis] || a[axis] > bounds[axis + 2] {
-                        hi = -1.;
-                        break;
-                    }
-                } else {
-                    let t1 = (bounds[axis] - a[axis]) / delta[axis];
-                    let t2 = (bounds[axis + 2] - a[axis]) / delta[axis];
-                    lo = lo.max(t1.min(t2));
-                    hi = hi.min(t1.max(t2));
-                }
-            }
-            if hi > lo {
-                let point_at =
-                    |t: f64| [(a[0] + t * delta[0]) as f32, (a[1] + t * delta[1]) as f32];
-                let start = point_at(lo);
+            if let Some([start, end]) = clip_segment(a, b, bounds) {
                 if parts.last().and_then(|p| p.last()) != Some(&start) {
                     parts.push(vec![start])
                 }
-                parts.last_mut().unwrap().push(point_at(hi));
+                parts.last_mut().unwrap().push(end);
             }
             a = b;
         }
@@ -201,6 +182,9 @@ impl Projection<'_> {
             Geometry::Line(path) => self.lines(path),
             Geometry::Polygon(rings) => self.polygon(rings),
         };
+        Self::shape_from_parts(parts, polygon)
+    }
+    pub(super) fn shape_from_parts(parts: Vec<Vec<Pixel>>, polygon: bool) -> Option<Shape> {
         let first = parts.first()?;
         let path = path_from_parts(&parts, polygon)?;
         let anchor = if polygon {
@@ -216,6 +200,29 @@ impl Projection<'_> {
             native: None,
         })
     }
+}
+
+pub(super) fn clip_segment(a: [f64; 2], b: [f64; 2], bounds: [f64; 4]) -> Option<[Pixel; 2]> {
+    let delta = [b[0] - a[0], b[1] - a[1]];
+    let mut lo = 0f64;
+    let mut hi = 1f64;
+    for axis in 0..2 {
+        if delta[axis] == 0. {
+            if a[axis] < bounds[axis] || a[axis] > bounds[axis + 2] {
+                hi = -1.;
+                break;
+            }
+        } else {
+            let t1 = (bounds[axis] - a[axis]) / delta[axis];
+            let t2 = (bounds[axis + 2] - a[axis]) / delta[axis];
+            lo = lo.max(t1.min(t2));
+            hi = hi.min(t1.max(t2));
+        }
+    }
+    (hi > lo).then(|| {
+        let point_at = |t: f64| [(a[0] + t * delta[0]) as f32, (a[1] + t * delta[1]) as f32];
+        [point_at(lo), point_at(hi)]
+    })
 }
 
 pub struct Shape {

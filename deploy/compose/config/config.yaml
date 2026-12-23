@@ -1,3 +1,6 @@
+presentation:
+  # Standard Display unless defaults or a default_profile are supplied.
+  profiles: {}
 server:
   listen: "0.0.0.0:8080"
   public_url: "https://charts.intra.example:8443"

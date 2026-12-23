@@ -157,6 +157,9 @@ def check_feature_info(base, token, chart, axis, update):
     lon, lat = -73.5947141, 40.5710035
     t = dict(tile(lon,lat,16), REQUEST="GetFeatureInfo", I=125,J=75,
              INFOFORMAT="application/json",FEATURE_COUNT=10)
+    expect(all(f["properties"]["class"] != "SOUNDG" for f in json.loads(get(t))["features"]),
+           "unexpected default spot sounding")
+    t["ENC_SHOW_GROUPS"] = "soundings"
     r = json.loads(get(t))
     h = r["features"][0]
     expect(h["properties"]["depth_m"] == 5.6 and h["properties"]["class"] == "SOUNDG"
@@ -167,12 +170,14 @@ def check_feature_info(base, token, chart, axis, update):
     left, top = t["TILECOL"]*span-edge, edge-t["TILEROW"]*span
     q = dict(chart, REQUEST="GetFeatureInfo", QUERY_LAYERS="enc", INFO_FORMAT="application/json",
              SRS="EPSG:3857", BBOX=f"{left},{top-span},{left+span},{top}",WIDTH=256,HEIGHT=256,X=125,Y=75)
+    q["ENC_SHOW_GROUPS"] = "soundings"
     w = json.loads(get(q))
     expect(w["features"] == [h], "WMS and WMTS did not agree at identical pixels")
     a = dict(chart, REQUEST="GetFeatureInfo", QUERY_LAYERS="enc", INFO_FORMAT="application/json",
              X=384,Y=320,FEATURE_COUNT=10)
     b = dict(axis, REQUEST="GetFeatureInfo", QUERY_LAYERS="enc", INFO_FORMAT="application/json",
              I=384,J=320,FEATURE_COUNT=10)
+    a["ENC_DISPLAY"] = b["ENC_DISPLAY"] = "all"
     expect(json.loads(get(a)) == json.loads(get(b)), "identify axis order mismatch")
     expect(len(json.loads(get(a))["features"])>1, "missing overlapping objects")
     expect(not json.loads(get(dict(a,BBOX="0,0,0.075,0.075")))["features"], "outside coverage")
@@ -238,6 +243,8 @@ def run(options):
             fetch(base,"healthz")
             fetch(base,"wms",caps,status=401)
             token = tokens[0]
+            fetch(base, "presentation", status=401)
+            assert json.loads(fetch(base, "presentation", token=token))["default_profile"] == "standard"
             def wms(params, status=200):
                 return fetch(base,"wms",params,token,status)
             expect(ET.fromstring(wms(caps)).tag.endswith("WMS_Capabilities"), "invalid capabilities")

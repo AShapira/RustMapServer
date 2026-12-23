@@ -1,7 +1,7 @@
 # Replace the example registry and tag with your internal, immutable release.
 image:
   repository: artifactory.intra.example/docker-local/rustmapserver
-  tag: "0.4.0"
+  tag: "0.5.0"
   digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
@@ -30,6 +30,9 @@ resources:
   limits:
     memory: 2Gi
 config:
+  presentation:
+    # Standard Display unless defaults or a default_profile are supplied.
+    profiles: {}
   server:
     listen: "0.0.0.0:8080"
     public_url: "https://charts.intra.example"

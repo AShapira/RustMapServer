@@ -1,6 +1,6 @@
 [package]
 name = "enc-server"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -16,7 +16,7 @@ ab_glyph = "0.2"
 axum = "0.8"
 blowfish = { version = "0.9", features = ["zeroize"] }
 clap = { version = "4", features = ["derive"] }
-chrono = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
 crc32fast = "1"
 dejavu = "2.37"
 dsa = "0.6"

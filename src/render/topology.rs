@@ -247,6 +247,7 @@ mod tests {
             height: 20,
             crs: Crs::Geographic,
             palette: Palette::Day,
+            settings: Default::default(),
             background: None,
         };
         let proj = Projection {

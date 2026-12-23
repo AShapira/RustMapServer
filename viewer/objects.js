@@ -11,7 +11,7 @@ function row(list,label,value){
 function coords([lon,lat]){
  return Math.abs(lat).toFixed(6)+'\u00b0 '+(lat>=0?'N':'S')+'   '+Math.abs(lon).toFixed(6)+'\u00b0 '+(lon>=0?'E':'W');
 }
-function present(data,meta,index=0){
+function present(data,meta,index=0,depth=m=>m+" m"){
  const box=$('results'),all=data.features;
  box.replaceChildren();$('pick').scrollTop=0;
  if(data.warnings?.length){
@@ -30,11 +30,11 @@ function present(data,meta,index=0){
   const buttons=element(step,'span');
   for(const [title,symbol,delta] of [['Previous object','\u2039',-1],['Next object','\u203a',1]]){
    const b=element(buttons,'button',symbol);b.title=title;b.setAttribute('aria-label',title);
-   b.onclick=()=>present(data,meta,(index+delta+all.length)%all.length);
+   b.onclick=()=>present(data,meta,(index+delta+all.length)%all.length,depth);
   }
  }
  const classLabel=meta.classes?.[p.class]||p.class;
- const name=p.OBJNAM||p.NOBJNM||(p.depth_m!=null?'Sounding \u00b7 '+p.depth_m+' m':classLabel);
+ const name=p.OBJNAM||p.NOBJNM||(p.depth_m!=null?'Sounding \u00b7 '+depth(p.depth_m):classLabel);
  element(box,'div',(name===classLabel?'':classLabel+' \u00b7 ')+p.class,'kind');
  element(box,'h2',name);
  element(box,'small',(f.geometry?'Position  ':'Clicked  ')+coords(f.geometry?.coordinates||data.query));
@@ -44,7 +44,8 @@ function present(data,meta,index=0){
  for(const [code,value] of raw){
   if(skip.has(code)||value==='')continue;
   let desc=String(value).split(',').map(v=>meta.labels?.[code]?.[v.trim()]||v).join(', ');
-  if(['VALDCO','VALSOU','DRVAL1','DRVAL2','HEIGHT','ELEVAT','VERCLR'].includes(code))desc+=' m';
+  if(['VALDCO','VALSOU','DRVAL1','DRVAL2'].includes(code))desc=depth(value);
+  if(['HEIGHT','ELEVAT','VERCLR'].includes(code))desc+=' m';
   if(code==='VALNMR')desc+=' NM';
   if(code==='SIGPER')desc+=' s';
   row(list,meta.names?.[code]||code,desc);
@@ -52,6 +53,7 @@ function present(data,meta,index=0){
  if(p.INFORM)element(box,'p',p.INFORM);
  const provenance=element(box,'dl');
  row(provenance,'Chart',p.cell);
+ if('safety_contour_m' in p)row(provenance,'Safety contour',p.safety_contour_m==null?'Unavailable':depth(p.safety_contour_m));
  row(provenance,'Edition / update',p.edition+' / '+p.update);
  row(provenance,'Scale','1:'+Number(p.scale).toLocaleString('en-US'));
  const details=element(box,'details');

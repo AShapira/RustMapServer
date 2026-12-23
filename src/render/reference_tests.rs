@@ -1,7 +1,8 @@
-//! Reuse registered OpenCPN and plugin captures without writing a new reference.
+//! Standard display regression scenes plus independent application comparisons.
 //! Thresholds apply to this corpus, its chart editions and the existing fixed UI crop.
 use super::{Canvas, Crs, Map, Palette};
 use crate::chart::Catalog;
+use crate::presentation::{Display, DisplaySettings, Text};
 use serde::Deserialize;
 use std::{env, fs, path::Path};
 use tiny_skia::Pixmap;
@@ -61,23 +62,59 @@ fn recorded_noaa_reference_scenes() {
             "night" => Palette::Night,
             _ => Palette::Day,
         };
-        let map = Map {
+        let mut map = Map {
             bbox: scene.bbox3857,
             width: scene.width,
             height: scene.height,
             crs: Crs::Mercator,
             palette,
+            settings: Default::default(),
             background: Some([255; 3]),
         };
         let catalog =
             Catalog::open(&Path::new(&exchanges).join(scene.cell), 64 * 1024 * 1024).unwrap();
-        let mut canvas = Canvas::new(&map).unwrap();
-        catalog
-            .visit(map.geographic_bounds(), map.scale(), |cell| {
-                canvas.draw(&map, cell)
-            })
-            .unwrap();
-        let candidate = canvas.finish(&[]).unwrap();
+        let raster = |map: &Map| {
+            let mut canvas = Canvas::new(map).unwrap();
+            catalog
+                .visit(map.geographic_bounds(), map.scale(), |cell| {
+                    canvas.draw(map, cell)
+                })
+                .unwrap();
+            canvas.finish(&[]).unwrap()
+        };
+        let standard = raster(&map);
+        if let Some(output) = env::var_os("ENC_CAPTURE_DIR") {
+            standard
+                .save_png(Path::new(&output).join(format!("{name}.png")))
+                .unwrap();
+        } else {
+            let reference =
+                Pixmap::load_png(captures.join("standard").join(format!("{name}.png"))).unwrap();
+            assert!(
+                agreement(&reference, &standard, name) > 99.5,
+                "Standard Display changed in {name}"
+            );
+        }
+        // These independent reference images were recorded with all objects,
+        // text and four depth bands. Set those values explicitly for comparison.
+        map.settings = DisplaySettings {
+            display: Display::All,
+            text: Text::All,
+            safety_contour: 5.,
+            safety_depth: 5.,
+            deep_contour: 10.,
+            depth_shades: 4,
+            ..Default::default()
+        }
+        .into();
+        let candidate = raster(&map);
+        if name == "sectors" {
+            std::sync::Arc::make_mut(&mut map.settings).full_sectors = true;
+            assert!(
+                candidate.data() != raster(&map).data(),
+                "extending sector lines had no effect"
+            );
+        }
         let opencpn = Pixmap::load_png(scene_dir.join("opencpn.png")).unwrap();
         let plugin = Pixmap::load_png(captures.join("after").join(format!("{name}.png"))).unwrap();
         let (a, b) = (

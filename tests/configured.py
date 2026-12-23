@@ -1,5 +1,6 @@
 """HTTP acceptance tests for file mode. Uses copies of the two NOAA test cells."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import json
 import os
@@ -12,6 +13,66 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from live import fetch, png, tile
+
+
+def check_presentation(base, cache):
+    spec = json.loads(fetch(base, "presentation"))
+    assert spec["default_profile"] == "standard"
+    assert spec["profiles"]["survey"]["show_groups"] == ["soundings"]
+    assert spec["profiles"]["standard"]["safety_contour"] == 30
+    assert spec["classes"]["BOYLAT"]["group"] == "aids"
+    t = dict(tile(-73.5947141, 40.5710035, 16), LAYER="updated")
+    w = dict(SERVICE="WMS", REQUEST="GetMap", VERSION="1.1.1", LAYERS="updated",
+             STYLES="day", SRS="EPSG:4326", BBOX="-73.596,40.57,-73.594,40.572",
+             WIDTH=256, HEIGHT=256, FORMAT="image/png")
+    for service, params, style in [("wmts", t, "STYLE"), ("wms", w, "STYLES")]:
+        headers = {}
+        default = fetch(base, service, params, headers_out=headers)
+        report = json.loads(headers["x-enc-presentation"])
+        assert report["update"] == 1
+        survey = fetch(base, service, {**params, style: "survey"})
+        assert default != survey
+        assert survey == fetch(base, service, dict(params, ENC_PROFILE="survey"))
+        assert survey == fetch(base, service, dict(params, ENC_SHOW_GROUPS="soundings"))
+        assert default == fetch(base, service, dict(params, ENC_PROFILE="survey", ENC_SHOW_GROUPS=""))
+        assert survey != fetch(base, service, dict(params, ENC_PROFILE="survey", ENC_DEPTH_UNITS="feet"))
+        assert survey != fetch(base, service, dict(params, ENC_PROFILE="survey", ENC_SAFETY_DEPTH="2"))
+        for invalid in [{"ENC_WRONG": "1"}, {"ENC_PROFILE": "missing"}, {style: "survey", "ENC_PROFILE": "survey"},
+                        {"ENC_DEPTH_SHADES": "4", "ENC_SAFETY_CONTOUR": "31"}, {"ENC_HIDE_GROUPS": "unknown"}]:
+            fetch(base, service, {**params, **invalid}, status=400)
+
+        def request(d):
+            return fetch(base, service, dict(params, ENC_SHOW_CLASSES="SOUNDG", ENC_SAFETY_DEPTH=d))
+
+        files = {p.name for p in cache.iterdir()}
+        expected = {z: request(z) for z in (4, 9)}
+        assert expected[4] != expected[9]
+        depths = [4, 9] * 3
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            assert list(executor.map(request, depths)) == [expected[d] for d in depths]
+        assert files == {p.name for p in cache.iterdir()}, "ad hoc maps populated disk tiles"
+    # Each combination below has visible source data in the recorded chart area.
+    whole = dict(w, BBOX="-73.65,40.50,-73.575,40.575", WIDTH=1024, HEIGHT=768,
+                 ENC_DISPLAY="all", ENC_TEXT="all", ENC_SCAMIN="false", ENC_SAFETY_CONTOUR=4)
+    for view, settings in [
+        (whole, dict(point_symbols="paper", boundaries="symbolized", quality="true", coverage="true",
+                     highlight_info="true", highlight_documents="true", shallow_pattern="true",
+                     shallow_dangers="true", contour_labels="all", update_review="true", text="none")),
+        (dict(whole, LAYERS="listed", BBOX="-73.704,40.605,-73.68,40.62"),
+         dict(low_accuracy="false", overscale="true")),
+    ]:
+        reference = fetch(base, "wms", view)
+        for field, value in settings.items():
+            changed = fetch(base, "wms", {**view, "ENC_" + field.upper(): value})
+            assert reference != changed, field
+    base_only = dict(whole, LAYERS="original")
+    assert fetch(base, "wms", base_only) == fetch(base, "wms", dict(base_only, ENC_UPDATE_REVIEW="true"))
+    q = dict(t, REQUEST="GetFeatureInfo", I=125, J=75, INFOFORMAT="application/json", FEATURE_COUNT=10,
+             ENC_PROFILE="survey", ENC_SAFETY_CONTOUR=4, ENC_DEPTH_UNITS="feet")
+    hit = json.loads(fetch(base, "wmts", q))["features"][0]["properties"]
+    assert hit["depth_m"] == 5.6 and hit["safety_contour_m"] >= 4
+    q["ENC_HIDE_CLASSES"] = "SOUNDG"
+    assert all(f["properties"]["class"] != "SOUNDG" for f in json.loads(fetch(base, "wmts", q))["features"])
 
 
 def check_features(base):
@@ -196,6 +257,10 @@ def run(args, root):
   public_url: https://charts.example/enc
   wmts: true
 charts_root: {data}
+presentation:
+  profiles:
+    survey:
+      show_groups: [soundings]
 cache:
   directory: {root}/cache
   disk_mib: 16
@@ -221,7 +286,7 @@ s63_sample:
 
     def check_ui(base, search=False):
         if args.browser:
-            from viewer import exercise, exercise_search, exercise_stats, sync_playwright
+            from viewer import exercise, exercise_presentation, exercise_search, exercise_stats, sync_playwright
             with sync_playwright() as runtime:
                 browser = runtime.chromium.launch()
                 page = browser.new_page()
@@ -229,6 +294,7 @@ s63_sample:
                 if search:
                     exercise_stats(page, base + "/")
                     exercise_search(page, base + "/")
+                    exercise_presentation(page, base + "/")
 
                     def change_revision(route):
                         r = route.fetch()
@@ -264,7 +330,7 @@ s63_sample:
                 body = fetch(base, service.lower(), dict(SERVICE=service, VERSION=version,
                                                        REQUEST="GetCapabilities"))
                 assert b"https://charts.example/enc/" in body
-                assert b"Coast &amp; estuaries" in body
+                assert b"Coast &amp; estuaries" in body and b">survey<" in body and b">standard<" in body
                 field = "Name" if service == "WMS" else "Identifier"
                 actual = {n.findtext("{*}" + field): n for n in ET.fromstring(body).findall(".//{*}Layer")}
                 assert set(actual) - {None} == ids
@@ -320,6 +386,7 @@ s63_sample:
         check_ui(base)
     with start() as base:
         check_features(base)
+        check_presentation(base, root / "cache")
         check_ui(base, search=True)
     with start(config.replace("disk_mib: 16", "disk_mib: 1")) as base:
         assert json.loads(fetch(base, "cache"))["mib"] <= 1

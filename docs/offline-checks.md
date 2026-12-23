@@ -1,5 +1,26 @@
 # Air-gapped deployment verification
 
+## ENC presentation
+
+The 0.5.0 candidate passed all 55 Rust tests, including the external chart fixtures, and the locked offline release build, formatting and Clippy checks. Regenerating the style library reproduced the checked-in ZIP byte for byte. The configured HTTP and Chromium checks covered source-specific data, presentation discovery, profiles, concurrent settings, disk eligibility, display and pick agreement, mobile controls, persistence, reset and WMS-only operation. Helm rendering, schema rejection, Kubeconform and Prometheus rule checks passed. See the [design and test matrix](presentation-design.md#verification-and-limits).
+
+The [seven Standard Display baselines](../tests/fixtures/portrayal/standard) use NOAA US5NY1BH, US5CA1CK and US5CA6EE. The scene comparison uses a 12-level tolerance per RGB channel and the recorded crop. Standard Display must exceed 99.5% agreement with its own stored images. For the separately recorded application comparisons, the test explicitly selects all objects, all text, four shades, 2/5/10 m cutoffs and a 5 m safety depth. Agreement ranged from 79.928% to 95.786% against OpenCPN and 84.596% to 97.029% against the plugin. All original comparison thresholds passed.
+
+To review intentional image changes, create an empty directory outside the fixtures and set `ENC_CAPTURE_DIR` to it for the ignored `recorded_noaa_reference_scenes` test. Inspect the candidate images, replace only the intended Standard Display baselines and rerun with the variable unset. The [test instructions](../README.md#verification) list the chart environment variables.
+
+### Local latency sample
+
+The release server ran with four workers, a warm decoded-cell cache and disk caching disabled. Each measurement includes a loopback HTTP request and PNG transfer. After one warm-up, 20 sequential requests per case gave these times. The [harbor profile](presentation-api.md#configure-the-server) adds soundings, contours, important text and four shades. The WMS request used US5NY1BH, EPSG:4326, bounds `-73.700,40.60,-73.675,40.625` and 768 × 640 pixels. The WMTS request used US5NY1AI at zoom 16, column 19370 and row 24674.
+
+| Service | Profile | Median | 95th percentile |
+| --- | --- | ---: | ---: |
+| WMS | Standard | 20.44 ms | 21.60 ms |
+| WMS | harbor | 21.29 ms | 22.28 ms |
+| WMTS | Standard | 3.27 ms | 3.40 ms |
+| WMTS | harbor | 3.57 ms | 3.73 ms |
+
+These measurements describe two small chart views on the development host. Repeat the capacity checks below with site data and expected concurrency.
+
 ## 0.4.0 candidate, 23 December 2026
 
 All 45 Rust tests passed with external chart fixtures. Formatting, Clippy, the hardened CLI with and without disk caching, and the YAML HTTP checks passed. The tests verified source-specific updates and cancellations, rejection of the former combined layer, default search, explicit opt-out, IHO exclusion, warm-up and cache metrics.

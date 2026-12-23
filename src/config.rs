@@ -10,6 +10,8 @@ use std::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default)]
+    pub presentation: crate::presentation::Presentation,
     pub server: Server,
     #[serde(default)]
     pub cache: Cache,
@@ -17,38 +19,38 @@ pub struct Config {
     pub warmup: Warmup,
     #[serde(default)]
     pub s63_sample: Sample,
-    #[serde(default, deserialize_with = "unique_sources")]
+    #[serde(default, deserialize_with = "unique_map")]
     pub sources: BTreeMap<String, Input>,
     #[serde(default = "default_root")]
     pub charts_root: PathBuf,
 }
-// Serde's default map visitor silently overwrites duplicate layer IDs.
-fn unique_sources<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<BTreeMap<String, Input>, D::Error> {
-    struct Sources;
-    impl<'de> serde::de::Visitor<'de> for Sources {
-        type Value = BTreeMap<String, Input>;
+// Serde's default map visitor silently overwrites duplicate keys.
+pub(crate) fn unique_map<'de, D, V>(d: D) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Unique<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("a mapping of unique layer IDs to chart sources")
+            f.write_str("a mapping with unique keys")
         }
         fn visit_map<M: serde::de::MapAccess<'de>>(
             self,
             mut map: M,
         ) -> Result<Self::Value, M::Error> {
-            let mut sources = BTreeMap::new();
-            while let Some((id, source)) = map.next_entry::<String, Input>()? {
-                if sources.contains_key(&id) {
-                    return Err(serde::de::Error::custom(format!(
-                        "duplicate layer ID: {id}"
-                    )));
+            let mut entries = BTreeMap::new();
+            while let Some((id, value)) = map.next_entry::<String, V>()? {
+                if entries.contains_key(&id) {
+                    return Err(serde::de::Error::custom(format!("duplicate key: {id}")));
                 }
-                sources.insert(id, source);
+                entries.insert(id, value);
             }
-            Ok(sources)
+            Ok(entries)
         }
     }
-    d.deserialize_map(Sources)
+    d.deserialize_map(Unique(std::marker::PhantomData))
 }
 fn default_root() -> PathBuf {
     "/charts".into()

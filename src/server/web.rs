@@ -221,6 +221,17 @@ pub(super) fn routes(
             "/objects.js",
             asset(include_str!("../../viewer/objects.js"), "text/javascript"),
         )
+        .route(
+            "/presentation.js",
+            asset(
+                include_str!("../../viewer/presentation.js"),
+                "text/javascript",
+            ),
+        )
+        .route(
+            "/presentation.css",
+            asset(include_str!("../../viewer/presentation.css"), "text/css"),
+        )
         .route("/metadata", asset(dictionary, JSON))
         .route("/layers", asset(directory.to_string(), JSON))
         .route(

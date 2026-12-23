@@ -47,6 +47,15 @@ def build(destination):
         used = set()
         for palette in ('day','dusk','night'):
             compiler = Compiler(UPSTREAM,root,palette)
+            # Runtime lookup includes Paper, Symbolized and M_QUAL, independently
+            # of which instructions the static style exporter encounters.
+            for name in sorted(compiler.patterns):
+                compiler.vector_graphic(name, 'pattern')
+            for name in sorted(compiler.lines):
+                compiler.vector_graphic(name, 'line')
+            for name, symbol in sorted(compiler.symbols.items()):
+                if symbol.find('bitmap') is None:
+                    compiler.vector_graphic(name, 'symbol')
             layers, stack = {}, []
             for cls,fields in sorted(schemas.items()):
                 groups = compiler.compile(cls.removeprefix('i_'),fields)

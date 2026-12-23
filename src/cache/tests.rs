@@ -201,6 +201,7 @@ fn tile_quadrants_generations_and_errors_are_independent() {
         palette: Palette::Day,
         width: 256,
         height: 256,
+        settings: Default::default(),
         background: None,
     };
     let tile = Tile {
@@ -210,14 +211,22 @@ fn tile_quadrants_generations_and_errors_are_independent() {
     };
     let generation = [1; 32];
     let bad = |_: &Map| Err(PictureError::Busy);
-    let good = |m: &Map| Ok(tiny_skia::Pixmap::new(m.width, m.height).unwrap());
-    let render =
-        |k: &Key, t: &Tile, m: &Map, draw: fn(&Map) -> Result<tiny_skia::Pixmap, PictureError>| {
-            tiles::render(k, t, m, Some(&groups), Some(&store), draw).is_ok()
-        };
+    let good = |m: &Map| {
+        Ok((
+            tiny_skia::Pixmap::new(m.width, m.height).unwrap(),
+            crate::render::Report::default(),
+        ))
+    };
+    type Draw = fn(&Map) -> Result<(tiny_skia::Pixmap, crate::render::Report), PictureError>;
+    let render = |k: &Key, t: &Tile, m: &Map, draw: Draw| {
+        tiles::render(k, t, m, Some(&groups), Some(&store), draw).is_ok()
+    };
     assert!(!render(&generation, &tile, &map, bad));
     assert!(render(&generation, &tile, &map, good));
     assert!(render(&generation, &tile, &map, bad));
+    let mut changed = map.clone();
+    std::sync::Arc::make_mut(&mut changed.settings).safety_depth = 3.;
+    assert!(!render(&generation, &tile, &changed, bad));
     assert!(!render(&[2; 32], &tile, &map, bad));
     assert!(!render(&generation, &Tile { col: 3, ..tile }, &map, bad));
     assert!(!render(

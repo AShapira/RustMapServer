@@ -39,6 +39,7 @@ def check():
     for args in ([], SITE):
         single = render(args)
         assert single["config"]["server"]["features"] is True
+        assert single["config"]["presentation"] == {"profiles": {}}
         assert single["config"]["cache"]["memory_mib"] == 256
         assert not single["config"]["warmup"]["enabled"]
         dep = single["Deployment"]
@@ -47,6 +48,9 @@ def check():
         assert "charts-metrics" not in single
     for path in ["deploy/image/config.yaml", "deploy/compose/config/config.yaml"]:
         assert yaml.safe_load(Path(path).read_text())["server"]["features"] is True
+    harbor = render([], "config.presentation.profiles.harbor.depth_shades=4")
+    assert harbor["config"]["presentation"]["profiles"]["harbor"]["depth_shades"] == 4
+    render([], "config.presentation.profiles.harbor.depth_shades=3", reject="depth_shades")
     prod = render(PROD)
     assert prod["config"]["server"]["features"] is True
     assert render(PROD, "config.server.features=false")["config"]["server"]["features"] is False

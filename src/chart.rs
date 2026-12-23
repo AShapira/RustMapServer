@@ -48,14 +48,14 @@ pub struct CellMeta {
     pub classes: Vec<ObjectClass>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Geometry {
     Point([f64; 3]),
     Line(Vec<[f64; 2]>),
     Polygon(Polygon),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Feature {
     pub class: String,
     pub attributes: BTreeMap<String, String>,
@@ -88,6 +88,8 @@ impl Feature {
 pub struct Cell {
     pub meta: CellMeta,
     pub features: Vec<Feature>,
+    /// Review overlay only. Deleted objects never enter search or picking.
+    pub corrections: Vec<Feature>,
 }
 
 impl Cell {
@@ -112,10 +114,11 @@ impl Cell {
             + self.meta.id.capacity()
             + self.meta.classes.capacity() * size_of::<ObjectClass>()
             + masks
-            + self.features.capacity() * size_of::<Feature>()
+            + (self.features.capacity() + self.corrections.capacity()) * size_of::<Feature>()
             + self
                 .features
                 .iter()
+                .chain(&self.corrections)
                 .map(|feature| {
                     let geometry = match &feature.geometry {
                         Geometry::Point(_) => 0,
@@ -468,11 +471,12 @@ impl Catalog {
             .and_then(|s| s.get(Part::Cells, k))
             .and_then(|b| records::features(&b));
         let hit = cached.is_some();
-        let cell = Arc::new(if let Some(features) = cached {
+        let cell = Arc::new(if let Some((features, corrections)) = cached {
             disk::count(&disk::CELL_HITS);
             Cell {
                 meta: self.metadata[i].clone(),
                 features,
+                corrections,
             }
         } else {
             disk::count(&disk::DECODES);
@@ -486,7 +490,11 @@ impl Catalog {
             ));
         }
         if let Some(s) = store.filter(|_| !hit && size <= 128 << 20) {
-            s.put(Part::Cells, k, &records::pack_features(&cell.features));
+            s.put(
+                Part::Cells,
+                k,
+                &records::pack_features(&cell.features, &cell.corrections),
+            );
         }
         let mut cache = self
             .shared
@@ -565,6 +573,12 @@ mod tests {
         let full = decode_exchange("US5NY1AI", &mut parts).unwrap();
         assert_eq!((full.meta.edition, full.meta.update), (5, 1));
         assert_ne!(base.features.len(), full.features.len());
+        assert!(base.corrections.is_empty());
+        assert!(!full.corrections.is_empty());
+        assert!(full
+            .corrections
+            .iter()
+            .all(|f| f.attributes.len() == 1 && f.attributes.contains_key("change")));
         assert!(full.features.iter().any(
             |f| f.class == "SOUNDG" && matches!(f.geometry, Geometry::Point([_,_,z]) if z>0.0)
         ));

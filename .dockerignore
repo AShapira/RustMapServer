@@ -21,6 +21,8 @@
 !viewer/objects.css
 !viewer/objects.js
 !viewer/search.js
+!viewer/presentation.js
+!viewer/presentation.css
 !deploy/
 !deploy/image/
 !deploy/image/config.yaml

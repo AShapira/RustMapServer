@@ -2,8 +2,10 @@ mod capabilities;
 pub mod info;
 pub use capabilities::{document, Layer};
 
+use crate::presentation::{DisplaySettings, Presentation};
 use crate::render::{Crs, Map, Palette};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub const OPEN: &str = "enc";
 pub const TEST: &str = "enc_s63_test";
@@ -123,11 +125,15 @@ impl Query {
     }
 }
 
+pub struct Style {
+    pub palette: Palette,
+    pub settings: Arc<DisplaySettings>,
+}
 pub enum Operation {
     Capabilities,
     Picture {
         map: Map,
-        layers: Vec<(String, Palette)>,
+        layers: Vec<(String, Style)>,
         tile: Option<Tile>,
         info: Option<info::Request>,
     },
@@ -157,20 +163,43 @@ impl Tile {
         (map, x, y)
     }
 }
-fn palette(name: &str, wmts: bool) -> Result<Palette> {
-    match name {
-        "" | "default" | "day" => Ok(Palette::Day),
-        "dusk" => Ok(Palette::Dusk),
-        "night" => Ok(Palette::Night),
-        _ if wmts => Err(Error::invalid("STYLE")),
-        _ => Err(Error::new(
-            "StyleNotDefined",
-            "STYLES",
-            "Unknown chart style",
-        )),
-    }
+fn style(
+    name: &str,
+    wmts: bool,
+    q: &Query,
+    profiles: &Presentation,
+    today: chrono::NaiveDate,
+) -> Result<Style> {
+    let mut profile = q.get("ENC_PROFILE");
+    let palette = match name {
+        "" | "default" | "day" => Palette::Day,
+        "dusk" => Palette::Dusk,
+        "night" => Palette::Night,
+        id if profiles.profiles.contains_key(id) => {
+            if profile.is_some() {
+                return Err(Error::invalid("ENC_PROFILE"));
+            }
+            profile = Some(id);
+            Palette::Day
+        }
+        _ if wmts => return Err(Error::invalid("STYLE")),
+        _ => {
+            return Err(Error::new(
+                "StyleNotDefined",
+                "STYLES",
+                "Unknown chart style",
+            ))
+        }
+    };
+    let settings = profiles
+        .resolve(profile, &q.0, today)
+        .map_err(|reason| Error::new("InvalidParameterValue", "ENC", reason))?;
+    Ok(Style {
+        palette,
+        settings: Arc::new(settings),
+    })
 }
-pub fn operation(q: &Query, v: Version) -> Result<Operation> {
+pub fn operation(q: &Query, v: Version, profiles: &Presentation) -> Result<Operation> {
     let tile = v == Version::Wmts;
     let request = q.required("REQUEST")?;
     let caps = request.eq_ignore_ascii_case("GetCapabilities");
@@ -203,10 +232,10 @@ pub fn operation(q: &Query, v: Version) -> Result<Operation> {
     }
     let identify = request.eq_ignore_ascii_case("GetFeatureInfo");
     if tile && (identify || request.eq_ignore_ascii_case("GetTile")) {
-        return tile_request(q, identify);
+        return tile_request(q, identify, profiles);
     }
     if !tile && (identify || request.eq_ignore_ascii_case("GetMap")) {
-        return map_request(q, v, identify);
+        return map_request(q, v, identify, profiles);
     }
     Err(Error::new(
         "OperationNotSupported",
@@ -215,7 +244,7 @@ pub fn operation(q: &Query, v: Version) -> Result<Operation> {
     ))
 }
 
-fn tile_request(q: &Query, identify: bool) -> Result<Operation> {
+fn tile_request(q: &Query, identify: bool, profiles: &Presentation) -> Result<Operation> {
     if q.required("TILEMATRIXSET")? != "WebMercatorQuad" {
         return Err(Error::invalid("TILEMATRIXSET"));
     }
@@ -252,7 +281,13 @@ fn tile_request(q: &Query, identify: bool) -> Result<Operation> {
     if !image_format.eq_ignore_ascii_case("image/png") {
         return Err(Error::invalid("FORMAT"));
     }
-    let style = palette(q.required("STYLE")?, true)?;
+    let style = style(
+        q.required("STYLE")?,
+        true,
+        q,
+        profiles,
+        chrono::Utc::now().date_naive(),
+    )?;
     let layer = q.required("LAYER")?;
     let info = identify
         .then(|| info::Request::parse(q, Version::Wmts, &[layer], 256, 256))
@@ -263,7 +298,8 @@ fn tile_request(q: &Query, identify: bool) -> Result<Operation> {
             width: 256,
             height: 256,
             crs: Crs::Mercator,
-            palette: style,
+            palette: style.palette,
+            settings: style.settings.clone(),
             background: None,
         },
         info,
@@ -272,7 +308,12 @@ fn tile_request(q: &Query, identify: bool) -> Result<Operation> {
     })
 }
 
-fn map_request(q: &Query, v: Version, identify: bool) -> Result<Operation> {
+fn map_request(
+    q: &Query,
+    v: Version,
+    identify: bool,
+    profiles: &Presentation,
+) -> Result<Operation> {
     let srs = if v == Version::Wms130 { "CRS" } else { "SRS" };
     let proj = q.required(srs)?.to_ascii_uppercase();
     let crs = match proj.as_str() {
@@ -348,10 +389,11 @@ fn map_request(q: &Query, v: Version, identify: bool) -> Result<Operation> {
     if styles.len() != layer_names.len() {
         return Err(Error::invalid("STYLES"));
     }
-    let layers = layer_names
+    let today = chrono::Utc::now().date_naive();
+    let layers: Vec<_> = layer_names
         .iter()
         .zip(styles)
-        .map(|(name, style)| Ok((name.to_string(), palette(style, false)?)))
+        .map(|(name, id)| Ok((name.to_string(), style(id, false, q, profiles, today)?)))
         .collect::<Result<_>>()?;
     let color = q.get("BGCOLOR").unwrap_or("0xFFFFFF");
     let digits = color
@@ -380,7 +422,8 @@ fn map_request(q: &Query, v: Version, identify: bool) -> Result<Operation> {
             width,
             height,
             crs,
-            palette: Palette::Day,
+            palette: layers[0].1.palette,
+            settings: layers[0].1.settings.clone(),
             background,
         },
         layers,
@@ -397,7 +440,8 @@ mod tests {
 
     fn map(raw: &str) -> Map {
         let query = Query::parse(raw).unwrap();
-        let Operation::Picture { map, .. } = operation(&query, query.version(false)).unwrap()
+        let Operation::Picture { map, .. } =
+            operation(&query, query.version(false), &Presentation::default()).unwrap()
         else {
             panic!("expected GetMap")
         };
@@ -439,7 +483,7 @@ mod tests {
                 map,
                 tile: Some(tile),
                 ..
-            } = operation(&q, Version::Wmts).unwrap()
+            } = operation(&q, Version::Wmts, &Presentation::default()).unwrap()
             else {
                 panic!("expected tile")
             };

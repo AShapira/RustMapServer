@@ -1,0 +1,104 @@
+#chartSettings {
+  gap: 8px; flex: none; padding: 0 13px; height: 38px;
+  background: #92e0d4; border-radius: 8px; color: #102b3b; font-weight: 650;
+}
+#chartSettings:hover, #presentation #applySettings:hover {background:#baf5e9}
+#chartStatus {color:#b2ebdf; white-space:normal; font-variant-numeric:tabular-nums}
+#standardNow {background:#ffe198; color:#473307; font-size:12px; border-radius:5px; padding:4px 8px}
+#presentation {
+  --edge: #d9e4e8; --ink:#142f43; --teal:#096963;
+  color:var(--ink); background:#fff; border:0; padding:0; border-radius:15px;
+  width:min(375px,100vw); max-width:100vw; max-height:calc(100dvh - 32px);
+  margin:auto 16px auto auto; box-shadow:0 12px 52px #0920324d;
+}
+#presentation[open] {display:flex; flex-direction:column}
+#presentation.expanded {width:min(570px,100vw); height:min(720px,calc(100dvh - 32px))}
+#presentation::backdrop {background:#112e421e}
+#presentation button {border-radius:7px; padding:9px 12px; font-size:13px; font-weight:600}
+#presentation button:hover, #presentation .option:hover {background:#eff6f6}
+#presentation button:focus-visible,#presentation input:focus-visible,#presentation select:focus-visible,
+#presentation summary:focus-visible {outline:2px solid #0d8981;outline-offset:1px}
+.settingsHead {display:flex; align-items:center; justify-content:space-between; padding:12px 14px 12px 20px; background:#132f43; color:white}
+.settingsHead h2 {margin:0; font-size:18px; letter-spacing:-.35px; font-weight:620}
+#presentation #closeSettings {font-size:24px; line-height:1; color:#c1e7e3; padding:4px 8px}
+#presentation #closeSettings:hover {background:#254458}
+#settingsSearch {margin:14px 18px}
+#presentation input:not([type=checkbox]), #presentation select {
+  border:1px solid #c1d2da; border-radius:7px; padding:7px 9px; background:white;
+  font:inherit; color:var(--ink); min-width:0;
+}
+#presentation select {max-width:55%}
+.settingsLayout {display:flex; min-height:0; flex:1 1 auto; border-top:1px solid var(--edge)}
+#settingsTabs {background:#f3f7f9; padding:12px 9px; border-right:1px solid var(--edge); overflow:auto; flex:none}
+#settingsTabs button {width:100%; margin:2px 0; color:#456074}
+#presentation [aria-pressed=true] {background:#d0f1ea; color:#075d59}
+#settingsBody {flex:1; padding:0 20px 12px; overflow:auto; overscroll-behavior:contain; min-height:0}
+#settingsBody h3 {font-size:12px; color:#486170; font-weight:700; letter-spacing:.08em; text-transform:uppercase; margin:18px 0 8px}
+#settingsBody .option {
+  justify-content:space-between; background:none; height:auto; min-height:39px;
+  padding:5px 3px; border:0; gap:12px; font-size:14px; color:var(--ink); cursor:pointer;
+}
+#settingsBody .option:focus-within {outline:none}
+#settingsBody .option:has(input:disabled) {opacity:.6; cursor:default}
+#settingsBody .inputBox {display:flex; gap:6px; align-items:center; font-size:13px; color:#536d7b}
+#settingsBody .inputBox input[type=number] {width:95px; text-align:right; font-variant-numeric:tabular-nums}
+#settingsBody .inputBox span {width:18px}
+#settingsBody input[type=checkbox] {width:18px; height:18px; accent-color:var(--teal); margin:0; cursor:pointer; flex:none}
+#presentation:not(.expanded) input[type=checkbox] {
+  appearance:none; width:34px; height:20px; border-radius:16px; padding:3px; background:#b3c4cd;
+}
+#presentation:not(.expanded) input[type=checkbox]::before {
+  content:""; display:block; background:white; height:14px; width:14px; border-radius:50%; box-shadow:0 1px 3px #122b3d44;
+}
+#presentation:not(.expanded) input:checked {background:var(--teal)}
+#presentation:not(.expanded) input:checked::before {transform:translateX(14px)}
+#presentation:not(.expanded) input:indeterminate::before {transform:translateX(7px)}
+#settingsBody .hint {margin:0 3px 9px; font-size:12px; line-height:1.5; color:#546d7c}
+.detailButtons {display:flex; border-radius:10px; padding:3px; background:#eef3f6; gap:2px}
+.detailButtons button {justify-content:center; flex:1}
+#presentation .detailButtons button[aria-pressed=true] {background:#14384b; color:white}
+#presentation details {border-bottom:1px solid var(--edge)}
+#presentation summary {cursor:pointer; color:var(--teal); font-weight:600}
+#presentation summary .option {display:inline-flex; vertical-align:middle; width:calc(100% - 20px)}
+#presentation details>.option {margin-left:19px; font-size:13px}
+#presentation small {font-size:11px; display:block; color:#526976; margin-top:4px}
+#depthLegend {margin:14px auto; text-align:center}
+.swatches {display:flex; border-radius:6px; overflow:hidden; border:1px solid #adc0c9}
+.swatches span {flex:1; height:24px}
+.settingsBottom {border-top:1px solid var(--edge); padding:7px 16px 14px}
+.settingActions {display:flex; gap:7px; justify-content:space-between; align-items:center}
+#presentation #advancedSettings, #presentation .minor {justify-content:space-between; color:var(--teal); font-weight:700; padding:9px 3px}
+#presentation #restoreSettings,#presentation #serverDefaults {padding:8px 3px; color:#485f72; font-weight:500; font-size:12px}
+#presentation #applySettings {background:#14384b; color:white; justify-content:center; min-width:100px}
+#presentation #applySettings:hover {color:var(--ink)}
+#presentation button:disabled {opacity:.4;cursor:default}
+#presentation #cancelSettings {border:1px solid var(--edge)}
+#settingsError {color:#a53115; font-size:13px}
+@media(max-width:1150px) {#chartSettings span{display:none} #chartSettings{padding:0 10px}}
+@media(max-width:1020px) {header{height:auto; flex-wrap:wrap; gap:7px; padding:9px 12px} #place{order:4; width:100%} #region{max-width:100%;width:100%}}
+@media(max-width:620px) {
+  #presentation,#presentation.expanded {margin:0; height:100dvh; max-height:100dvh; width:100vw; border-radius:0}
+  .settingsLayout {flex-direction:column}
+  #settingsTabs {display:flex; flex-wrap:wrap; gap:1px; padding:4px; border-bottom:1px solid var(--edge)}
+  #settingsTabs button {width:auto; padding:7px; margin:0; font-size:12px}
+  #settingsSearch {margin:8px 12px}
+  #settingsBody {padding-inline:14px}
+  #settingsBody .inputBox input[type=date] {width:135px}
+  .settingsBottom {padding:4px 13px 10px}
+  #presentation #advancedSettings {padding:5px}
+  #settingsBody h3 {margin:10px 0 4px}
+  #presentation #restoreSettings,#presentation #serverDefaults {font-size:11px}
+  html[data-hosted] header {display:grid; grid-template-columns:auto minmax(0,1fr) auto auto auto}
+  #home {font-size:0}
+  #home::before {content:"←";font-size:18px}
+  header section, html[data-hosted] h1 {min-width:0; max-width:100%}
+  #place {grid-column:1/-1; grid-row:2; min-width:0}
+  #place input {min-width:0; flex:none}
+  footer {height:auto; max-height:130px; overflow:auto}
+}
+
+@media(min-width:621px) and (max-height:860px) {
+  #settingsBody h3 {margin:12px 0 5px}
+  #settingsBody .option {min-height:36px}
+  .settingsBottom {padding-block:4px 10px}
+}

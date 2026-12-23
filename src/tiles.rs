@@ -4,7 +4,7 @@ use crate::server::PictureError;
 use crate::{
     cache::{self, Key, Part},
     ogc::Tile,
-    render::{Map, Palette},
+    render::{Map, Palette, Report},
 };
 use std::{
     collections::HashMap,
@@ -12,7 +12,7 @@ use std::{
 };
 use tiny_skia::{IntRect, Pixmap};
 
-type Draw = OnceLock<Result<Pixmap, PictureError>>;
+type Draw = OnceLock<Result<(Pixmap, Report), PictureError>>;
 #[derive(Default)]
 pub struct Groups(Mutex<HashMap<Key, Weak<Draw>>>);
 
@@ -30,7 +30,7 @@ impl Groups {
     }
 }
 
-fn revision() -> &'static Key {
+pub(crate) fn revision() -> &'static Key {
     static REV: OnceLock<Key> = OnceLock::new();
     REV.get_or_init(|| {
         cache::key(&[
@@ -39,6 +39,8 @@ fn revision() -> &'static Key {
             include_bytes!("ogc.rs"),
             include_bytes!("chart.rs"),
             include_bytes!("render.rs"),
+            include_bytes!("presentation.rs"),
+            include_bytes!("render/visibility.rs"),
             include_bytes!("render/catalogue.rs"),
             include_bytes!("render/conditional.rs"),
             include_bytes!("render/geometry.rs"),
@@ -60,8 +62,8 @@ pub fn render(
     map: &Map,
     groups: Option<&Groups>,
     store: Option<&cache::Store>,
-    draw: impl FnOnce(&Map) -> Result<Pixmap, PictureError>,
-) -> Result<Vec<u8>, PictureError> {
+    draw: impl FnOnce(&Map) -> Result<(Pixmap, Report), PictureError>,
+) -> Result<(Vec<u8>, Report), PictureError> {
     let style = match map.palette {
         Palette::Day => 0,
         Palette::Dusk => 1,
@@ -71,19 +73,24 @@ pub fn render(
         generation,
         revision(),
         &[style],
+        &serde_json::to_vec(&*map.settings).expect("validated presentation settings"),
         &tile.zoom.to_le_bytes(),
         &(tile.col / 2).to_le_bytes(),
         &(tile.row / 2).to_le_bytes(),
     ]);
     let key = cache::key(&[&group, &tile.col.to_le_bytes(), &tile.row.to_le_bytes()]);
     if let Some(bytes) = store.and_then(|s| s.get(Part::Tiles, &key)) {
-        cache::count(&cache::TILE_HITS);
-        return Ok(bytes);
+        if let Some(pos) = bytes.iter().take(512).position(|b| *b == b'\n') {
+            if let Ok(report) = serde_json::from_slice(&bytes[..pos]) {
+                cache::count(&cache::TILE_HITS);
+                return Ok((bytes[pos + 1..].to_vec(), report));
+            }
+        }
     }
     cache::count(&cache::TILE_MISSES);
     let (expanded, x, y) = tile.metatile(map);
     let slot = groups.map_or_else(|| Arc::new(Draw::new()), |g| g.join(group));
-    let image = slot
+    let (image, report) = slot
         .get_or_init(|| draw(&expanded))
         .as_ref()
         .map_err(Clone::clone)?;
@@ -93,7 +100,10 @@ pub fn render(
         .encode_png()
         .map_err(|_| "could not encode tile")?;
     if let Some(s) = store {
-        s.put(Part::Tiles, &key, &bytes);
+        let mut record = serde_json::to_vec(report).expect("finite chart values");
+        record.push(b'\n');
+        record.extend_from_slice(&bytes);
+        s.put(Part::Tiles, &key, &record);
     }
-    Ok(bytes)
+    Ok((bytes, *report))
 }

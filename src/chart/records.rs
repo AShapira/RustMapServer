@@ -114,55 +114,60 @@ pub(super) fn metadata(id: &str, bytes: &[u8]) -> Option<Option<CellMeta>> {
         bbox,
     }))
 }
-pub(super) fn pack_features(features: &[Feature]) -> Vec<u8> {
+pub(super) fn pack_features(features: &[Feature], corrections: &[Feature]) -> Vec<u8> {
     let mut w = Writer(Vec::new());
-    w.list(features, |w, f| {
-        w.text(&f.class);
-        w.u32(f.attributes.len() as u32);
-        for (key, v) in &f.attributes {
-            w.text(key);
-            w.text(v);
-        }
-        match &f.geometry {
-            Geometry::Point(p) => {
-                w.0.push(1);
-                w.coord(p)
+    for list in [features, corrections] {
+        w.list(list, |w, f| {
+            w.text(&f.class);
+            w.u32(f.attributes.len() as u32);
+            for (key, v) in &f.attributes {
+                w.text(key);
+                w.text(v);
             }
-            Geometry::Line(l) => {
-                w.0.push(2);
-                w.line(l)
+            match &f.geometry {
+                Geometry::Point(p) => {
+                    w.0.push(1);
+                    w.coord(p)
+                }
+                Geometry::Line(l) => {
+                    w.0.push(2);
+                    w.line(l)
+                }
+                Geometry::Polygon(p) => {
+                    w.0.push(3);
+                    w.polygon(p)
+                }
             }
-            Geometry::Polygon(p) => {
-                w.0.push(3);
-                w.polygon(p)
-            }
-        }
-    });
+        });
+    }
     w.0
 }
-pub(super) fn features(bytes: &[u8]) -> Option<Vec<Feature>> {
+pub(super) fn features(bytes: &[u8]) -> Option<(Vec<Feature>, Vec<Feature>)> {
     let mut r = Reader(bytes);
-    let values = r.list(13, |r| {
-        let class = r.text()?;
-        let n = r.u32()? as usize;
-        if n > r.0.len() / 8 {
-            return None;
-        }
-        let mut attributes = BTreeMap::new();
-        for _ in 0..n {
-            attributes.insert(r.text()?, r.text()?);
-        }
-        let geometry = match r.take(1)?[0] {
-            1 => Geometry::Point(r.coord()?),
-            2 => Geometry::Line(r.line()?),
-            3 => Geometry::Polygon(r.polygon()?),
-            _ => return None,
-        };
-        Some(Feature {
-            class,
-            attributes,
-            geometry,
+    let mut list = || {
+        r.list(13, |r| {
+            let class = r.text()?;
+            let n = r.u32()? as usize;
+            if n > r.0.len() / 8 {
+                return None;
+            }
+            let mut attributes = BTreeMap::new();
+            for _ in 0..n {
+                attributes.insert(r.text()?, r.text()?);
+            }
+            let geometry = match r.take(1)?[0] {
+                1 => Geometry::Point(r.coord()?),
+                2 => Geometry::Line(r.line()?),
+                3 => Geometry::Polygon(r.polygon()?),
+                _ => return None,
+            };
+            Some(Feature {
+                class,
+                attributes,
+                geometry,
+            })
         })
-    })?;
+    };
+    let values = (list()?, list()?);
     r.0.is_empty().then_some(values)
 }

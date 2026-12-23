@@ -1,5 +1,45 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "display": {"enum": ["standard", "all"]},
+        "depth_units": {"enum": ["metres", "feet", "fathoms"]},
+        "safety_contour": {"type": "number", "minimum": 0, "maximum": 40000},
+        "safety_depth": {"type": "number", "minimum": 0, "maximum": 40000},
+        "depth_shades": {"enum": [2, 4]},
+        "shallow_contour": {"type": "number", "minimum": 0, "maximum": 40000},
+        "deep_contour": {"type": "number", "minimum": 0, "maximum": 40000},
+        "shallow_pattern": {"type": "boolean"},
+        "contour_labels": {"enum": ["none", "safety", "all"]},
+        "shallow_dangers": {"type": "boolean"},
+        "show_groups": {"type": "array", "items": {"enum": ["drying", "aids", "lights", "boundaries", "restrictions", "scale", "cautions", "routes", "sea_lanes", "standard_other", "soundings", "cables", "dangers", "magnetic", "depth_contours", "seabed", "tidal", "other"]}, "uniqueItems": true},
+        "hide_groups": {"type": "array", "items": {"enum": ["drying", "aids", "lights", "boundaries", "restrictions", "scale", "cautions", "routes", "sea_lanes", "standard_other", "soundings", "cables", "dangers", "magnetic", "depth_contours", "seabed", "tidal", "other"]}, "uniqueItems": true},
+        "show_classes": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z_]{6}$"}, "uniqueItems": true},
+        "hide_classes": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z_]{6}$"}, "uniqueItems": true},
+        "text": {"enum": ["none", "important", "all", "custom"]},
+        "text_groups": {"type": "array", "items": {"enum": ["important", "aids", "lights", "notes", "seabed", "names", "magnetic", "heights", "berths", "currents", "other"]}, "uniqueItems": true},
+        "national_names": {"type": "boolean"},
+        "point_symbols": {"enum": ["simplified", "paper"]},
+        "boundaries": {"enum": ["plain", "symbolized"]},
+        "full_sectors": {"type": "boolean"},
+        "unknown_objects": {"type": "boolean"},
+        "scamin": {"type": "boolean"},
+        "quality": {"type": "boolean"},
+        "low_accuracy": {"type": "boolean"},
+        "coverage": {"type": "boolean"},
+        "overscale": {"type": "boolean"},
+        "highlight_info": {"type": "boolean"},
+        "highlight_documents": {"type": "boolean"},
+        "date": {"type": ["string", "null"], "format": "date"},
+        "end_date": {"type": ["string", "null"], "format": "date"},
+        "highlight_dates": {"type": "boolean"},
+        "update_review": {"type": "boolean"}
+      }
+    }
+  },
   "type": "object",
   "properties": {
     "replicaCount": {"type": "integer", "minimum": 1},
@@ -25,6 +65,19 @@
     "config": {
       "type": "object",
       "properties": {
+        "presentation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "default_profile": {"type": "string"},
+            "defaults": {"$ref": "#/definitions/display"},
+            "profiles": {
+              "type": "object",
+              "patternProperties": {"^[a-zA-Z0-9_-]{1,48}$": {"$ref": "#/definitions/display"}},
+              "additionalProperties": false
+            }
+          }
+        },
         "warmup": {
           "type": "object",
           "additionalProperties": false,

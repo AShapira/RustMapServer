@@ -2,7 +2,9 @@
 //! used by the GeoServer plugin. See the repository's NOTICE.md and COPYING.
 use super::Palette;
 use crate::chart::{Feature, Geometry};
+use crate::presentation::{Boundaries, DisplaySettings, Points};
 use roxmltree::{Document, Node};
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::sync::OnceLock;
@@ -18,9 +20,17 @@ pub(super) struct Command {
     pub literal: bool,
 }
 
+impl Command {
+    pub fn text_group(&self) -> u8 {
+        self.args.last().and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+}
+
 pub(super) struct Rule {
     pub priority: usize,
     pub base: bool,
+    pub standard: bool,
+    pub group: u32,
     pub commands: Vec<Command>,
     codes: Vec<String>,
 }
@@ -47,7 +57,7 @@ impl Symbols {
 }
 
 pub(super) struct Catalogue {
-    rules: HashMap<String, [Vec<Rule>; 3]>,
+    rules: HashMap<String, [Vec<Rule>; 5]>,
     palettes: [Symbols; 3],
 }
 
@@ -116,7 +126,7 @@ fn matches_code(code: &str, feature: &Feature) -> bool {
 impl Catalogue {
     fn load() -> Result<Self, String> {
         let xml = Document::parse(XML).map_err(|e| e.to_string())?;
-        let mut rules = HashMap::<String, [Vec<Rule>; 3]>::new();
+        let mut rules = HashMap::<String, [Vec<Rule>; 5]>::new();
         let priorities = [
             "No data",
             "Group 1",
@@ -134,6 +144,8 @@ impl Catalogue {
                 "Simplified" => 0,
                 "Lines" => 1,
                 "Plain" => 2,
+                "Paper" => 3,
+                "Symbolized" => 4,
                 _ => continue,
             };
             let rule = Rule {
@@ -142,6 +154,8 @@ impl Catalogue {
                     .position(|p| *p == child(node, "disp-prio"))
                     .unwrap_or(5),
                 base: child(node, "display-cat") == "Displaybase",
+                standard: child(node, "display-cat") == "Standard",
+                group: child(node, "comment").parse().unwrap_or_default(),
                 codes: node
                     .children()
                     .filter(|n| n.has_tag_name("attrib-code"))
@@ -231,7 +245,10 @@ impl Catalogue {
             else {
                 continue;
             };
-            if !(asset.starts_with("pattern_") || asset.starts_with("line_")) {
+            if !(asset.starts_with("pattern_")
+                || asset.starts_with("line_")
+                || asset.starts_with("symbol_"))
+            {
                 continue;
             }
             let index = match palette {
@@ -243,10 +260,33 @@ impl Catalogue {
             let asset = asset.to_owned();
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-            palettes[index].tiles.insert(
-                asset,
-                Pixmap::decode_png(&bytes).map_err(|e| e.to_string())?,
-            );
+            let image = Pixmap::decode_png(&bytes).map_err(|e| e.to_string())?;
+            if let Some(name) = asset.strip_prefix("symbol_") {
+                let mut pivot = (image.width() as i32 / 2, image.height() as i32 / 2);
+                if let Some(vector) = xml
+                    .descendants()
+                    .find(|n| n.has_tag_name("symbol") && child(*n, "name") == name)
+                    .and_then(|n| n.children().find(|n| n.has_tag_name("vector")))
+                {
+                    let pos = |tag: &str, axis: &str| {
+                        vector
+                            .children()
+                            .find(|n| n.has_tag_name(tag))
+                            .and_then(|v| attr_number::<f32>(v, axis).ok())
+                            .unwrap_or(0.)
+                    };
+                    let offset = |axis| {
+                        2 + ((pos("pivot", axis) - pos("origin", axis)) * 0.032).round() as i32
+                    };
+                    pivot = (offset("x"), offset("y"));
+                }
+                palettes[index]
+                    .glyphs
+                    .entry(name.into())
+                    .or_insert(Sprite { image, pivot });
+            } else {
+                palettes[index].tiles.insert(asset, image);
+            }
         }
         Ok(Self { rules, palettes })
     }
@@ -263,14 +303,88 @@ impl Catalogue {
         &self.palettes[palette as usize]
     }
 
-    pub fn lookup(&self, feature: &Feature) -> Option<&Rule> {
+    pub fn lookup(&self, feature: &Feature, settings: &DisplaySettings) -> Option<&Rule> {
         let kind = match feature.geometry {
+            Geometry::Point(_) if settings.point_symbols == Points::Paper => 3,
+            Geometry::Polygon(_) if settings.boundaries == Boundaries::Symbolized => 4,
             Geometry::Point(_) => 0,
             Geometry::Line(_) => 1,
             Geometry::Polygon(_) => 2,
         };
-        self.rules.get(&feature.class)?[kind]
+        let tables = self.rules.get(&feature.class).or_else(|| {
+            if settings.unknown_objects && feature.class.len() == 6 {
+                self.rules.get("######")
+            } else {
+                None
+            }
+        })?;
+        tables[kind]
             .iter()
             .find(|r| r.codes.iter().all(|c| matches_code(c, feature)))
     }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct ClassInfo {
+    group: &'static str,
+    locked: bool,
+    mixed: bool,
+}
+pub(crate) fn classes() -> Result<&'static BTreeMap<String, ClassInfo>, &'static str> {
+    static INDEX: OnceLock<BTreeMap<String, ClassInfo>> = OnceLock::new();
+    let catalog = Catalogue::get().map_err(|_| "Unable to load portrayal catalogue")?;
+    Ok(INDEX.get_or_init(|| {
+        let mut result = BTreeMap::new();
+        for (id, tables) in &catalog.rules {
+            if id.len() != 6
+                || !id.bytes().all(|c| c.is_ascii_uppercase() || c == b'_')
+                || id.starts_with("M_")
+            {
+                continue;
+            }
+            let rules: Vec<_> = tables
+                .iter()
+                .flatten()
+                .filter(|r| !r.commands.is_empty())
+                .collect();
+            let Some(rule) = rules
+                .iter()
+                .find(|r| r.standard)
+                .or_else(|| rules.iter().find(|r| !r.base))
+                .or_else(|| rules.first())
+            else {
+                continue;
+            };
+            let group = super::visibility::group(id, rule);
+            result.insert(
+                id.clone(),
+                ClassInfo {
+                    group,
+                    locked: rules.iter().all(|r| r.base),
+                    mixed: id == "DEPCNT"
+                        || rules.iter().any(|r| {
+                            r.base != rule.base || super::visibility::group(id, r) != group
+                        }),
+                },
+            );
+        }
+        result
+    }))
+}
+pub(crate) fn depth_colors() -> Result<serde_json::Value, &'static str> {
+    let c = Catalogue::get().map_err(|_| "Unable to load portrayal catalogue")?;
+    let shades = |p| {
+        ["DEPVS", "DEPMS", "DEPMD", "DEPDW"].map(|k| {
+            let color = c.symbols(p).color(k).to_color_u8();
+            format!(
+                "#{:02x}{:02x}{:02x}",
+                color.red(),
+                color.green(),
+                color.blue()
+            )
+        })
+    };
+    Ok(
+        serde_json::json!({"day":shades(Palette::Day),"dusk":shades(Palette::Dusk),"night":shades(Palette::Night)}),
+    )
 }

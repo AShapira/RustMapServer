@@ -1,9 +1,78 @@
 """Smoke test a running YAML deployment with Playwright and Chromium."""
 import argparse
 import re
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from playwright.sync_api import sync_playwright
+
+
+def exercise_presentation(page, base):
+    def ready():
+        # Status text can wrap and resize the map, triggering another render.
+        page.wait_for_function("""() => {
+            const c = document.querySelector('#chart');
+            return c.height===c.parentElement.clientHeight && c.width===c.parentElement.clientWidth &&
+                document.querySelector('#meter').style.width==='0px' && document.querySelector('#stats').innerText;
+        }""")
+        assert not page.inner_text("#msg")
+
+    page.goto(base + "viewer?layer=updated&mode=wms")
+    ready()
+    page.click("#chartSettings")
+    assert not page.is_checked("#enc-group-soundings")
+    page.click("#enc-group-soundings")
+    page.click("#cancelSettings")
+    page.click("#chartSettings")
+    assert not page.is_checked("#enc-group-soundings")
+    page.select_option("#enc-profile", "survey")
+    assert page.is_checked("#enc-group-soundings")
+    page.click("#advancedSettings")
+    page.select_option("#enc-depth_shades", "4")
+    assert page.locator("#depthLegend .swatches span").count() == 4
+    page.fill("#enc-safety_contour", "31")
+    assert page.is_disabled("#applySettings") and page.inner_text("#settingsError")
+    page.fill("#enc-safety_contour", "8")
+    page.select_option("#enc-depth_units", "feet")
+    assert abs(float(page.input_value("#enc-safety_contour")) * .3048 - 8) < .001
+    page.fill("#settingsSearch", "boylat")
+    assert page.is_checked("#enc-BOYLAT")
+    page.click("#enc-BOYLAT")
+    page.click("#tab-Dates")
+    page.fill("#enc-date", "2025-01-01")
+    page.fill("#enc-end_date", "2024-01-01")
+    assert page.is_disabled("#applySettings")
+    page.fill("#enc-end_date", "")
+    with page.expect_request(lambda r: "REQUEST=GetMap" in r.url and "ENC_SAFETY_CONTOUR=8" in r.url) as render:
+        page.click("#applySettings")
+    ready()
+    assert page.is_visible("#standardNow") and "feet" in page.inner_text("#chartStatus")
+
+    def enc(request):
+        return {k: v for k, v in parse_qs(urlsplit(request.url).query).items() if k.startswith("ENC_")}
+
+    with page.expect_request(lambda r: "REQUEST=GetFeatureInfo" in r.url) as pick:
+        page.click("#chart", position={"x": 205, "y": 221})
+    assert enc(render.value) == enc(pick.value)
+    assert enc(render.value)["ENC_HIDE_CLASSES"] == ["BOYLAT"]
+    if page.is_visible("#wmts"):
+        with page.expect_request(lambda r: "REQUEST=GetTile" in r.url) as tile:
+            page.click("#wmts")
+        assert enc(tile.value) == enc(render.value)
+        ready()
+    page.reload()
+    ready()
+    assert "feet" in page.inner_text("#chartStatus")
+    page.set_viewport_size({"width": 390, "height": 744})
+    page.click("#chartSettings")
+    assert page.is_checked("#enc-group-soundings")
+    page.click("#advancedSettings")
+    for name in ["Depths", "Objects", "Text", "Symbols", "Accuracy", "Dates", "Updates"]:
+        page.click("#tab-" + name)
+        assert page.locator("#settingsBody").evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.click("#restoreSettings")
+    ready()
+    assert page.is_hidden("#standardNow") and "metres" in page.inner_text("#chartStatus")
+    page.set_viewport_size({"width": 1280, "height": 720})
 
 
 def exercise(page, base):

@@ -6,20 +6,22 @@ This is the standalone Rust ENC server from [geoserver-enc-plugin 0.11.0](https:
 
 **Input support.** YAML sources accept S-57 catalogs, directories and individual cells. The legacy CLI serves its S-57 directory or ZIP as `enc`. The `enc_s63_test` layer accepts the official IHO S-63 software-test exchanges. It verifies installation-bound permits, supplier certificates, signatures, checksums and update eligibility before rendering. **Purchased S-63 charts still require a production OEM integration and supplier authorization for this installation, its users and image-serving rights.** The shipped test identity and trust profile are restricted to published IHO test transfers. [IHO protection scheme and OEM materials](https://iho.int/en/enc-data-protection-s-57)
 
-**RustMapServer 0.4.0** opens each viewer in a new tab and enables S-57 object search and OGC API Features by default. The footer shows response time, the number and total size of displayed images or tiles, and disk cache usage against its limit. The browser measures from the first map request through drawing the completed view, including retries.
+**New in RustMapServer 0.5.0** — The viewer, WMS and WMTS start in Standard Display with two water shades, metres, a 30 m safety contour and optional soundings off. Choose **Chart settings** to change common options or **Advanced settings** for individual chart classes, depths, labels, symbols, survey quality, dates and correction review. [Viewer guide](docs/presentation.md) · [Profiles and API](docs/presentation-api.md) · [Design and standards](docs/presentation-design.md). **Not for navigation.**
+
+RustMapServer opens each viewer in a new tab and enables S-57 object search and OGC API Features by default. The footer shows response time, the number and total size of displayed images or tiles, and disk cache usage against its limit. The browser measures from the first map request through drawing the completed view, including retries.
 
 **Upgrading from 0.3.0** — The server no longer creates the combined “All charts” layer in YAML mode. Replace `enc` in bookmarks, map requests, feature collection IDs and warm-up settings with a source ID from `/layers`. The default image uses `local`. See the [deployment guide](docs/deployment.md#configure-the-charts) and [production operations guide](docs/operations.md).
 
-## Run the 0.4.0 release
+## Run the 0.5.0 release
 
 Pull the Linux amd64 image from GitHub Container Registry or [build it locally](#build-online-and-run-a-minimal-cli-smoke-test-with-podman-desktop). The following Bash example serves extracted S-57 cells from a local `charts` directory. Place the chart files there before starting the server. Use a new cache volume on first installation.
 
 ```sh
-podman pull ghcr.io/ashapira/rustmapserver:0.4.0
+podman pull ghcr.io/ashapira/rustmapserver:0.5.0
 podman volume create --uid 65532 --gid 65532 rustmap-cache
 podman run --rm --read-only -p 127.0.0.1:8080:8080 \
   -v "$PWD/charts:/charts:ro" -v rustmap-cache:/cache \
-  ghcr.io/ashapira/rustmapserver:0.4.0
+  ghcr.io/ashapira/rustmapserver:0.5.0
 ```
 
 Open [the layer directory](http://127.0.0.1:8080/) for GetCapabilities links and viewers. The default config scans `/charts` recursively. Mount a custom YAML file at `/config/config.yaml` to specify individual cells, catalogs, directories and cache limits. Charts must be readable by UID 65532. **Do not use this server for navigation.**
@@ -40,13 +42,13 @@ On Windows or macOS, complete Podman Desktop onboarding and start the Podman mac
 
 ```sh
 podman info
-podman build -f Containerfile -t localhost/rustmapserver:0.4.0 .
+podman build -f Containerfile -t localhost/rustmapserver:0.5.0 .
 ```
 
 If the Windows WSL machine pulls the base image but the build reports `Could not resolve host: cdn.alpinelinux.org`, retry with the machine’s network for the build steps. Use the regular run command below to serve the charts. [Podman build networking](https://docs.podman.io/en/latest/markdown/podman-build.1.html#network-mode)
 
 ```sh
-podman build --network=host -f Containerfile -t localhost/rustmapserver:0.4.0 .
+podman build --network=host -f Containerfile -t localhost/rustmapserver:0.5.0 .
 ```
 
 Create a `data/podman-charts` directory in the checkout and extract one or more S-57 exchanges into it. For the map example below, download the NOAA Long Beach to Atlantic Beach cell and extract its ZIP into that directory. The server scans subdirectories, so an `ENC_ROOT` folder inside the mount is fine. Keep each `.000` base cell and its numbered updates together. [Download the sample cell from NOAA](https://charts.noaa.gov/ENCs/US5NY1BH.zip) · [NOAA S-57 chart catalogue](https://charts.noaa.gov/ENCs/ENCs.shtml)
@@ -66,7 +68,7 @@ chartDir="$(cd data/podman-charts && pwd)"
 Start the server with this command in either shell. The image runs as UID 65532, so its user needs read access to the chart files and traversal access to the mounted directories. The command mounts the originals and container root filesystem read-only, disables container swap with equal memory limits, and publishes port 8080 on this workstation. On SELinux-enforcing Linux, use `:ro,Z` for a dedicated chart directory that Podman can relabel. [Podman volume and resource options](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
 
 ```sh
-podman run -d --name enc-server --read-only --read-only-tmpfs=false --cap-drop=all --security-opt=no-new-privileges --ulimit core=0:0 --memory=2g --memory-swap=2g -p 127.0.0.1:8080:8080 -v "${chartDir}:/charts:ro" localhost/rustmapserver:0.4.0 --listen 0.0.0.0:8080 --public-url http://127.0.0.1:8080 --charts /charts
+podman run -d --name enc-server --read-only --read-only-tmpfs=false --cap-drop=all --security-opt=no-new-privileges --ulimit core=0:0 --memory=2g --memory-swap=2g -p 127.0.0.1:8080:8080 -v "${chartDir}:/charts:ro" localhost/rustmapserver:0.5.0 --listen 0.0.0.0:8080 --public-url http://127.0.0.1:8080 --charts /charts
 ```
 
 Open the health check in a browser. It returns `ready` when indexing finishes. Then open the sample map to see a 768 × 640 PNG of the New York cell. For your own charts, connect QGIS to `http://127.0.0.1:8080/wms`, add the `enc` layer and zoom to its extent. One layer serves all the cells in the mount. [Health check](http://127.0.0.1:8080/healthz) · [WMS capabilities](http://127.0.0.1:8080/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities) · [Sample map](http://127.0.0.1:8080/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=enc&STYLES=day&SRS=EPSG:4326&BBOX=-73.710,40.600,-73.665,40.625&WIDTH=768&HEIGHT=640&FORMAT=image/png)
@@ -132,9 +134,13 @@ Point a GIS client at `http://127.0.0.1:8080/wms`. The map request below uses th
 /wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetCapabilities
 ```
 
-- **WMS** supports `GetCapabilities`, `GetMap` and `GetFeatureInfo`, styles `day` (default), `dusk` and `night`, and a maximum image size of 4096×4096. Supported coordinate systems are EPSG:3857, EPSG:4326 and CRS:84. WMS 1.3.0 takes latitude first for EPSG:4326. WMS 1.1.1 and CRS:84 take longitude first.
+- **WMS** supports `GetCapabilities`, `GetMap` and `GetFeatureInfo`, palettes `day` (default), `dusk` and `night`, named presentation profiles and a maximum image size of 4096×4096. Supported coordinate systems are EPSG:3857, EPSG:4326 and CRS:84. WMS 1.3.0 takes latitude first for EPSG:4326. WMS 1.1.1 and CRS:84 take longitude first.
 - **WMTS** supports KVP `GetCapabilities`, `GetTile` and `GetFeatureInfo`, PNG format, the same styles and the `WebMercatorQuad` matrix set at zooms 0–22. The server renders ordinary chart tiles from a shared 2×2 layout with a gutter. Standalone protected tiles include their warnings in the image. Overlapping S-57 requests can share a draw, and the optional disk store can serve previously rendered S-57 tiles.
 - **Legacy CLI deployment** defaults to loopback. Set `--public-url https://maps.example.org/charts/` when a proxy publishes the service under another origin or prefix. The public interface exposes raster images, capabilities and chart object information. Use `/healthz` for readiness.
+
+## Configure the chart display
+
+Use `GET /presentation` to discover the built-in Standard profile, server profiles and supported options. Append `&ENC_SHOW_GROUPS=soundings,depth_contours&ENC_SAFETY_CONTOUR=8&ENC_SAFETY_DEPTH=7` to a map, tile or matching inspection request to show additional depths with independent thresholds. HTTP and YAML thresholds always use metres. For a saved configuration see [presentation profiles](docs/presentation-api.md#configure-the-server).
 
 ## Search chart objects
 
@@ -156,13 +162,13 @@ ogrinfo -ro OAPIF:http://127.0.0.1:8080/features/ local.BOYLAT -so
 
 ## Identify chart objects
 
-`GetFeatureInfo` returns the objects at an image pixel. Use the same layer, style, version, extent and size as the displayed image. Pixel indices start at zero in the upper left. A WMS request includes `QUERY_LAYERS` and `INFO_FORMAT`. WMS 1.1.1 uses `X` and `Y`, WMS 1.3.0 uses `I` and `J`. A WMTS request uses the displayed tile address, `INFOFORMAT`, and `I` and `J` within that 256 by 256 tile.
+`GetFeatureInfo` returns the objects at an image pixel. Use the same layer, style, presentation options, version, extent and size as the displayed image. Pixel indices start at zero in the upper left. A WMS request includes `QUERY_LAYERS` and `INFO_FORMAT`. WMS 1.1.1 uses `X` and `Y`, WMS 1.3.0 uses `I` and `J`. A WMTS request uses the displayed tile address, `INFOFORMAT`, and `I` and `J` within that 256 by 256 tile.
 
-These examples use the NOAA US5NY1AI sounding near Long Island in the default YAML layer. Substitute `enc` for the legacy CLI. The WMS 1.3.0 example uses latitude first.
+These examples enable soundings and inspect a NOAA US5NY1AI sounding near Long Island in the default YAML layer. Substitute `enc` for the legacy CLI. The WMS 1.3.0 example uses latitude first.
 
 ```text
-/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=local&QUERY_LAYERS=local&STYLES=day&CRS=EPSG:4326&BBOX=40.569001,-73.596716,40.573001,-73.592716&WIDTH=401&HEIGHT=401&FORMAT=image/png&I=200&J=200&INFO_FORMAT=application/json&FEATURE_COUNT=8
-/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetFeatureInfo&LAYER=local&STYLE=day&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=16&TILECOL=19370&TILEROW=24674&FORMAT=image/png&I=125&J=75&INFOFORMAT=application/json&FEATURE_COUNT=8
+/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=local&QUERY_LAYERS=local&STYLES=day&CRS=EPSG:4326&BBOX=40.569001,-73.596716,40.573001,-73.592716&WIDTH=401&HEIGHT=401&FORMAT=image/png&I=200&J=200&INFO_FORMAT=application/json&FEATURE_COUNT=8&ENC_SHOW_GROUPS=soundings
+/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetFeatureInfo&LAYER=local&STYLE=day&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=16&TILECOL=19370&TILEROW=24674&FORMAT=image/png&I=125&J=75&INFOFORMAT=application/json&FEATURE_COUNT=8&ENC_SHOW_GROUPS=soundings
 ```
 
 - Formats include `application/json`, `text/plain`, `text/html` and `application/vnd.ogc.gml`. JSON returns a FeatureCollection with a longitude/latitude `query`, a `warnings` array and matching features. Point geometries have longitude/latitude coordinates. Lines and areas have null geometry and a `geometry_type` property. Properties include the class, chart cell, edition, update, scale, record attributes and sounding depth where available.
@@ -257,7 +263,7 @@ systemd-run --user --scope --quiet -p MemorySwapMax=0 \
   --hardened --check-pixels
 ```
 
-The NOAA update regression uses the recorded edition 5 base and update 1. The optional image regression reads this repository’s saved November 17 OpenCPN and plugin captures. The live client simulates deliveries outside the server, exercises authorization, invalid and valid updates and restarts, and checks axis order. `--check-pixels` uses Pillow to verify warning banners and compare four adjacent WMTS tiles against their shared WMS layout.
+The NOAA update regression uses the recorded edition 5 base and update 1. The optional image regression checks seven Standard Display scenes and compares explicit four-shade settings with the saved OpenCPN and plugin captures. See the [presentation checks](docs/offline-checks.md#enc-presentation). The live client simulates deliveries outside the server, exercises authorization, invalid and valid updates and restarts, and checks axis order. `--check-pixels` uses Pillow to verify warning banners and compare four adjacent WMTS tiles against their shared WMS layout.
 
 ### Results from the original project
 

@@ -13,7 +13,7 @@ mod warmup;
 mod web;
 use crate::ogc::{self, Error, Layer, Operation, Query, Version};
 use crate::protected::IhoTestExchange;
-use crate::render::{self, Map, Palette};
+use crate::render::{self, Map};
 use axum::{
     body::Body,
     extract::{RawQuery, State},
@@ -215,6 +215,7 @@ struct Snapshot {
     protected_ready: bool,
 }
 struct Runtime {
+    presentation: crate::presentation::Presentation,
     tile_slots: Arc<Semaphore>,
     groups: Option<crate::tiles::Groups>,
     storage: Arc<cache::Cache>,
@@ -341,7 +342,7 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
         grant.cells.clear();
     }
     let layers = snapshot.holdings.layers(&grant, tile);
-    match ogc::operation(&query, version) {
+    match ogc::operation(&query, version, &rt.presentation) {
         Err(e) => ogc_error(version, e),
         Ok(Operation::Capabilities) => {
             let content_type = if version == Version::Wms111 {
@@ -352,7 +353,7 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
             response(
                 StatusCode::OK,
                 content_type,
-                ogc::document(version, &layers, &rt.base),
+                ogc::document(version, &layers, &rt.base, &rt.presentation),
             )
         }
         Ok(Operation::Picture {
@@ -425,7 +426,10 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                         &tile,
                         &map,
                         rt.groups.as_ref(),
-                        rt.storage.store(cache::Part::Tiles),
+                        rt.storage.store(cache::Part::Tiles).filter(|_| {
+                            rt.presentation
+                                .cacheable(&map.settings, chrono::Utc::now().date_naive())
+                        }),
                         |expanded| {
                             // This closure runs on the blocking pool, once per metatile miss.
                             let _worker = tokio::runtime::Handle::current()
@@ -435,7 +439,7 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                             picture(&holdings, &grant, expanded, &requested, None)
                         },
                     )
-                    .map(|bytes| (bytes, None))
+                    .map(|(bytes, report)| (bytes, None, Some(report)))
                 })
                 .await
             } else {
@@ -467,14 +471,14 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                 tokio::task::spawn_blocking(move || {
                     let (_worker, _seat) = (worker, lease);
                     if let Some(info) = info {
-                        return identify(&holdings, &grant, &map, tile_index, &info, !protected)
-                            .map(|bytes| (bytes, None));
+                        return identify(&holdings, &grant, &map, tile_index, &info, &requested)
+                            .map(|bytes| (bytes, None, None));
                     }
                     let mut messages = viewport.then(Vec::new);
-                    let bytes = picture(&holdings, &grant, &map, &requested, messages.as_mut())?
-                        .encode_png()
-                        .map_err(|_| "could not encode map")?;
-                    Ok((bytes, messages))
+                    let (image, report) =
+                        picture(&holdings, &grant, &map, &requested, messages.as_mut())?;
+                    let bytes = image.encode_png().map_err(|_| "could not encode map")?;
+                    Ok((bytes, messages, Some(report)))
                 })
                 .await
             };
@@ -493,8 +497,13 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                 }
             }
             match result {
-                Ok(Ok((bytes, messages))) => {
+                Ok(Ok((bytes, messages, report))) => {
                     let mut reply = response(StatusCode::OK, content_type, bytes);
+                    if let Some(r) = report {
+                        if let Ok(header) = serde_json::to_string(&r).unwrap().parse() {
+                            reply.headers_mut().insert("x-enc-presentation", header);
+                        }
+                    }
                     if protected && tile {
                         reply
                             .headers_mut()
@@ -613,11 +622,12 @@ fn identify(
     map: &Map,
     tile: Option<ogc::Tile>,
     query: &ogc::info::Request,
-    allow_disk: bool,
+    requested: &[(String, ogc::Style)],
 ) -> Result<Vec<u8>, PictureError> {
+    let allow_disk = requested.iter().all(|(name, _)| name != ogc::TEST);
     // Public tiles are crops of a larger image. Use that image for scale
     // selection, including at tile boundaries and at high latitudes.
-    let (view, dx, dy) = match tile.filter(|_| allow_disk) {
+    let (mut view, dx, dy) = match tile.filter(|_| allow_disk) {
         Some(t) => t.metatile(map),
         None => (map.clone(), 0, 0),
     };
@@ -625,6 +635,14 @@ fn identify(
     let mut hits = Vec::new();
     let mut location = [0.; 2];
     for name in &query.layers {
+        let style = &requested
+            .iter()
+            .rev()
+            .find(|(id, _)| id == name)
+            .ok_or("Missing layer style")?
+            .1;
+        view.settings = style.settings.clone();
+        view.palette = style.palette;
         let mut pick = render::identify::Pick::new(
             &view,
             query.i + dx,
@@ -657,18 +675,19 @@ fn picture(
     holdings: &Holdings,
     grant: &Grant,
     map: &Map,
-    layers: &[(String, Palette)],
+    layers: &[(String, ogc::Style)],
     viewport_warnings: Option<&mut Vec<String>>,
-) -> Result<Pixmap, PictureError> {
+) -> Result<(Pixmap, render::Report), PictureError> {
     let allow_disk = layers.iter().all(|(name, _)| name != ogc::TEST);
     let bbox = map.geographic_bounds();
     // Send each warning either to the viewport or to the raster.
     let mut embedded = Vec::new();
     let warnings = viewport_warnings.unwrap_or(&mut embedded);
     let mut canvas = render::Canvas::new(map)?;
-    for (name, palette) in layers {
+    for (name, style) in layers {
         let mut view = map.clone();
-        view.palette = *palette;
+        view.palette = style.palette;
+        view.settings = style.settings.clone();
         visit_layer(
             holdings,
             grant,
@@ -679,8 +698,10 @@ fn picture(
             |cell| canvas.draw(&view, cell),
         )?;
     }
+    let report = canvas.report;
     canvas
         .finish(&embedded)
+        .map(|image| (image, report))
         .map_err(|_| PictureError::WarningSize)
 }
 
@@ -730,6 +751,10 @@ fn delivery(holdings: &Holdings, config: Option<&Config>) -> String {
         digest.update(layer.catalog.generation);
     }
     digest.update([u8::from(holdings.sample)]);
+    digest.update(crate::tiles::revision());
+    if let Some(c) = config {
+        digest.update(serde_json::to_vec(&c.presentation).unwrap());
+    }
     let name = config
         .and_then(|c| c.server.delivery.as_deref())
         .unwrap_or("auto");
@@ -751,6 +776,7 @@ fn build_runtime(
         0
     };
     Ok(Arc::new(Runtime {
+        presentation: cfg.map(|c| c.presentation.clone()).unwrap_or_default(),
         ops: operations::Operations::new(revision, disk_limit)?,
         startup_seconds: OnceLock::new(),
         warmup: OnceLock::new(),
@@ -775,7 +801,37 @@ fn build_runtime(
 }
 
 fn routes(runtime: &Arc<Runtime>, options: &Options) -> Result<Router, String> {
+    let presentation =
+        serde_json::to_vec(&runtime.presentation.metadata()?).map_err(|e| e.to_string())?;
+    let discovery = axum::body::Bytes::from(presentation);
     let mut router = Router::new()
+        .route(
+            "/presentation",
+            get(move |State(rt): State<Arc<Runtime>>, headers: HeaderMap| {
+                let body = discovery.clone();
+                async move {
+                    let snapshot = rt.current();
+                    if snapshot.locked {
+                        return unavailable();
+                    }
+                    if snapshot.policy.as_ref().is_some_and(|p| {
+                        p.authenticate(
+                            headers
+                                .get(header::AUTHORIZATION)
+                                .and_then(|v| v.to_str().ok()),
+                        )
+                        .is_none()
+                    }) {
+                        return response(
+                            StatusCode::UNAUTHORIZED,
+                            "text/plain",
+                            "A valid bearer credential is required.",
+                        );
+                    }
+                    response(StatusCode::OK, "application/json", body)
+                }
+            }),
+        )
         .route("/wms", get(wms))
         .route("/healthz", get(health))
         .route("/readyz", get(health))

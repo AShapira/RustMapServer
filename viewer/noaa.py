@@ -75,6 +75,9 @@ class Viewer(BaseHTTPRequestHandler):
         ):
             return self.send_error(403)
         u = urlsplit(self.path)
+        if u.path in ("/presentation.js", "/presentation.css"):
+            return self.reply(Path(__file__).with_name(u.path[1:]).read_bytes(),
+                              "text/css" if u.path.endswith(".css") else "text/javascript")
         if u.path == "/objects.js":
             return self.reply(
                 Path(__file__).with_name("objects.js").read_bytes(),
@@ -112,12 +115,19 @@ class Viewer(BaseHTTPRequestHandler):
             "none",
         ):
             return self.send_error(403)
+        if u.path == "/presentation":
+            try:
+                request = Request(f"http://127.0.0.1:{port + 1}/presentation", headers=auth)
+                with http.open(request, timeout=30) as r:
+                    return self.reply(r.read(), "application/json")
+            except OSError:
+                return self.send_error(502)
         service = "/wms" if iho and u.path in ("/s57", "/s63") else u.path
         layer = "enc_s63_test" if iho and u.path != "/s57" else "enc"
         if service not in ("/wms", "/wmts"):
             return self.send_error(404)
         try:
-            q = {k: v[0] for k, v in parse_qs(u.query, max_num_fields=10).items()}
+            q = {k: v[0] for k, v in parse_qs(u.query, max_num_fields=64, keep_blank_values=True).items()}
             style = q["style"]
             if style not in ("day", "night", "dusk"):
                 raise ValueError
@@ -159,6 +169,7 @@ class Viewer(BaseHTTPRequestHandler):
                     "FORMAT": "image/png",
                     "TRANSPARENT": "TRUE",
                 }
+            params.update({k: v for k, v in q.items() if k.startswith("ENC_")})
             kind = "image/png"
             if "i" in q or "j" in q:
                 i, j = int(q["i"]), int(q["j"])
@@ -184,6 +195,7 @@ class Viewer(BaseHTTPRequestHandler):
                 warnings = r.headers.get("X-ENC-Warnings") if viewport else None
                 if viewport and not warnings:
                     return self.send_error(502)
+                presentation = r.headers.get("X-ENC-Presentation")
                 content = r.read()
         except (KeyError, ValueError):
             return self.send_error(400)
@@ -191,10 +203,12 @@ class Viewer(BaseHTTPRequestHandler):
             return self.send_error(e.code)
         except OSError:
             return self.send_error(502)
-        self.reply(content, kind, warnings)
+        self.reply(content, kind, warnings, presentation)
 
-    def reply(self, data, mime, warnings=None):
+    def reply(self, data, mime, warnings=None, presentation=None):
         self.send_response(200)
+        if presentation:
+            self.send_header("X-ENC-Presentation", presentation)
         if warnings is not None:
             self.send_header("X-ENC-Warnings", warnings)
             self.send_header("Vary", "X-ENC-Warnings")

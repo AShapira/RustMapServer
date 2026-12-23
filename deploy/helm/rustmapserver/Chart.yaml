@@ -2,6 +2,6 @@ apiVersion: v2
 name: rustmapserver
 description: Offline ENC WMS, WMTS and chart viewers for an internal Kubernetes cluster
 type: application
-version: 0.4.0
-appVersion: "0.4.0"
+version: 0.5.0
+appVersion: "0.5.0"
 kubeVersion: ">=1.23.0-0"
