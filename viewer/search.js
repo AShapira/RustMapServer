@@ -15,7 +15,7 @@ function paths({type,coordinates:c}){
  }
 }
 
-export function setupSearch({layer,dictionary,view,focus,hideDetails,lat,fetchChart}){
+export function setupSearch({layer,dictionary,view,focus,lat,fetchChart}){
  const toggle=$('searchToggle'),panel=$('searchPanel'),type=$('objectType'),name=$('objectName');
  const status=$('searchStatus'),list=$('matchesList'),overlay=$('matches');
  let features=[],selected=null,request,discovery;
@@ -153,7 +153,7 @@ export function setupSearch({layer,dictionary,view,focus,hideDetails,lat,fetchCh
  toggle.hidden=false;
  toggle.onclick=()=>{
   if(!panel.hidden){close();return}
-  hideDetails();panel.hidden=false;toggle.setAttribute('aria-expanded','true');
+  panel.hidden=false;toggle.setAttribute('aria-expanded','true');
   if(!type.length)loadTypes();
  };
  $('searchForm').onsubmit=search;

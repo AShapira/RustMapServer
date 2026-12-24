@@ -1,0 +1,6 @@
+numpy>=2.0
+pyarrow>=21
+pyogrio>=0.11
+pyproj>=3.5
+python-dotenv>=1.0
+shapely>=2.1

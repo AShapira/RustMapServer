@@ -309,14 +309,12 @@ export function setupPresentation(spec, dictionary, layer, redraw) {
       const reset=byId('standardNow');
       reset.hidden=!removed.length;
       reset.title='Restore standard display. Hidden: '+removed.join(', ');
-      const notes=['Depths in '+current.depth_units];
-      const max=Math.max(0,...reports.map(r=>r.max_m||0));
-      const min=Math.min(...reports.map(r=>r.min_m??Infinity));
-      if (max>current.safety_contour) notes.push('Safety contour '+[...new Set([min,max])].map(v=>formatDepth(v,current.depth_units)).join('–'));
-      if(reports.some(r=>r.missing)) notes.push('Safety contour unavailable in some cells');
+      const notes=[];
       if(current.date) notes.push(current.date+(current.end_date?' – '+current.end_date:''));
       if(current.update_review) notes.push('Update review · latest '+Math.max(0,...reports.map(r=>r.update||0)));
-      byId('chartStatus').textContent=notes.join(' · ');
+      const status=byId('reviewStatus');
+      status.textContent=notes.join(' · ');
+      status.hidden=!notes.length;
     }
   };
 }

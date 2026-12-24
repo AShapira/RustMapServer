@@ -6,38 +6,43 @@ pub type Pixel = [f32; 2];
 const RADIUS: f64 = 6_378_137.;
 const PAD: f64 = 160.0;
 
+impl Crs {
+    fn convert(self, [x, y]: [f64; 2], target: Self) -> [f64; 2] {
+        match (self, target) {
+            (Self::Geographic, Self::Mercator) => [
+                RADIUS * x.to_radians(),
+                RADIUS * y.clamp(-89.999999, 89.999999).to_radians().tan().asinh(),
+            ],
+            (Self::Mercator, Self::Geographic) => [
+                (x / RADIUS).to_degrees(),
+                (y / RADIUS).sinh().atan().to_degrees(),
+            ],
+            _ => [x, y],
+        }
+    }
+
+    pub(super) fn convert_bounds(self, [w, s, e, n]: [f64; 4], target: Self) -> [f64; 4] {
+        let [west, south] = self.convert([w, s], target);
+        let [east, north] = self.convert([e, n], target);
+        [west, south, east, north]
+    }
+}
+
 impl Map {
     pub fn geographic_bounds(&self) -> [f64; 4] {
-        let [w, s, e, n] = self.bbox;
-        match self.crs {
-            Crs::Geographic => self.bbox,
-            Crs::Mercator => [
-                (w / RADIUS).to_degrees(),
-                (s / RADIUS).sinh().atan().to_degrees(),
-                (e / RADIUS).to_degrees(),
-                (n / RADIUS).sinh().atan().to_degrees(),
-            ],
-        }
+        self.crs.convert_bounds(self.bbox, Crs::Geographic)
     }
 
     /// Allocate scratch pixels only for the part of a chart that intersects the request.
     pub fn cell_window(&self, bounds: [f64; 4]) -> Option<(i32, i32, Map)> {
-        let [west, south, east, north] = bounds;
-        let project_y = |lat: f64| match self.crs {
-            Crs::Geographic => lat,
-            Crs::Mercator => RADIUS * lat.clamp(-89.999999, 89.999999).to_radians().tan().asinh(),
-        };
-        let project_x = |lon: f64| match self.crs {
-            Crs::Geographic => lon,
-            Crs::Mercator => RADIUS * lon.to_radians(),
-        };
+        let [west, south, east, north] = Crs::Geographic.convert_bounds(bounds, self.crs);
         let [w, s, e, n] = self.bbox;
         let dx = (e - w) / self.width as f64;
         let dy = (n - s) / self.height as f64;
-        let x0 = (((project_x(west) - w) / dx).floor() as i64).clamp(0, self.width as i64);
-        let x1 = (((project_x(east) - w) / dx).ceil() as i64).clamp(0, self.width as i64);
-        let y0 = (((n - project_y(north)) / dy).floor() as i64).clamp(0, self.height as i64);
-        let y1 = (((n - project_y(south)) / dy).ceil() as i64).clamp(0, self.height as i64);
+        let x0 = (((west - w) / dx).floor() as i64).clamp(0, self.width as i64);
+        let x1 = (((east - w) / dx).ceil() as i64).clamp(0, self.width as i64);
+        let y0 = (((n - north) / dy).floor() as i64).clamp(0, self.height as i64);
+        let y1 = (((n - south) / dy).ceil() as i64).clamp(0, self.height as i64);
         if x0 >= x1 || y0 >= y1 {
             return None;
         }
@@ -59,36 +64,12 @@ impl Map {
             (e - w).to_radians() * RADIUS * ((s + n) * 0.5).to_radians().cos() / self.width as f64;
         metres_per_pixel.abs() / 0.00028
     }
-}
 
-/// Place every component of a cell in the same continuous longitude interval.
-/// The caller also draws the neighbouring world copy if the cell spans the date line.
-pub struct Projection<'a> {
-    pub map: &'a Map,
-    pub meridian: f64,
-    pub shift: f64,
-}
-
-impl Projection<'_> {
-    pub(super) fn pixel(&self, p: [f64; 2]) -> [f64; 2] {
-        let delta = p[0] - self.meridian;
-        let local = if (-180.0..=180.0).contains(&delta) {
-            delta
-        } else {
-            (delta + 180.).rem_euclid(360.) - 180.
-        };
-        let lon = self.meridian + local + self.shift;
-        let [x, y] = match self.map.crs {
-            Crs::Geographic => [lon, p[1]],
-            Crs::Mercator => [
-                RADIUS * lon.to_radians(),
-                RADIUS * p[1].clamp(-89.999999, 89.999999).to_radians().tan().asinh(),
-            ],
-        };
-        let [w, s, e, n] = self.map.bbox;
+    fn to_pixel(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [w, s, e, n] = self.bbox;
         [
-            ((x - w) / (e - w) * self.map.width as f64).clamp(-1e15, 1e15),
-            ((n - y) / (n - s) * self.map.height as f64).clamp(-1e15, 1e15),
+            ((x - w) / (e - w) * self.width as f64).clamp(-1e15, 1e15),
+            ((n - y) / (n - s) * self.height as f64).clamp(-1e15, 1e15),
         ]
     }
 
@@ -96,17 +77,21 @@ impl Projection<'_> {
         [
             -PAD,
             -PAD,
-            self.map.width as f64 + PAD,
-            self.map.height as f64 + PAD,
+            self.width as f64 + PAD,
+            self.height as f64 + PAD,
         ]
     }
 
-    pub(super) fn polygon(&self, polygon: &Polygon) -> Vec<Vec<Pixel>> {
+    fn clip_polygon(
+        &self,
+        polygon: &Polygon,
+        pixel: impl Fn([f64; 2]) -> [f64; 2],
+    ) -> Vec<Vec<Pixel>> {
         let bounds = self.clip_rect();
         polygon
             .iter()
             .filter_map(|ring| {
-                let mut points: Vec<_> = ring.iter().map(|p| self.pixel(*p)).collect();
+                let mut points: Vec<_> = ring.iter().map(|p| pixel(*p)).collect();
                 for (axis, bound, sign) in [
                     (0, bounds[0], 1.),
                     (0, bounds[2], -1.),
@@ -138,12 +123,51 @@ impl Projection<'_> {
             .collect()
     }
 
+    /// Indexed land is split at the antimeridian. Shift one complete world copy
+    /// in source units and skip per-vertex projection for matching CRSs.
+    pub(super) fn land_path(&self, polygon: &Polygon, source: Crs, shift: f64) -> Option<Path> {
+        let parts = if source == self.crs {
+            self.clip_polygon(polygon, |[x, y]| self.to_pixel([x + shift, y]))
+        } else {
+            self.clip_polygon(polygon, |[x, y]| {
+                self.to_pixel(source.convert([x + shift, y], self.crs))
+            })
+        };
+        path_from_parts(&parts, true)
+    }
+}
+
+/// Place every component of a cell in the same continuous longitude interval.
+/// The caller also draws the neighbouring world copy if the cell spans the date line.
+pub struct Projection<'a> {
+    pub map: &'a Map,
+    pub meridian: f64,
+    pub shift: f64,
+}
+
+impl Projection<'_> {
+    pub(super) fn pixel(&self, p: [f64; 2]) -> [f64; 2] {
+        let delta = p[0] - self.meridian;
+        let local = if (-180.0..=180.0).contains(&delta) {
+            delta
+        } else {
+            (delta + 180.).rem_euclid(360.) - 180.
+        };
+        let lon = self.meridian + local + self.shift;
+        self.map
+            .to_pixel(Crs::Geographic.convert([lon, p[1]], self.map.crs))
+    }
+
+    pub(super) fn polygon(&self, polygon: &Polygon) -> Vec<Vec<Pixel>> {
+        self.map.clip_polygon(polygon, |p| self.pixel(p))
+    }
+
     pub fn coverage_path(&self, polygon: &Polygon) -> Option<Path> {
         path_from_parts(&self.polygon(polygon), true)
     }
 
     pub fn lines(&self, vertices: &[[f64; 2]]) -> Vec<Vec<Pixel>> {
-        let bounds = self.clip_rect();
+        let bounds = self.map.clip_rect();
         let mut parts: Vec<Vec<Pixel>> = Vec::new();
         let Some(first) = vertices.first() else {
             return parts;
@@ -164,7 +188,7 @@ impl Projection<'_> {
 
     pub(super) fn point(&self, p: [f64; 2]) -> Option<Pixel> {
         let [x, y] = self.pixel(p);
-        let [w, s, e, n] = self.clip_rect();
+        let [w, s, e, n] = self.map.clip_rect();
         if x < w || y < s || x > e || y > n {
             return None;
         }

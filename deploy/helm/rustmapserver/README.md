@@ -1,6 +1,6 @@
 # RustMapServer for Rancher
 
-**Chart display in 0.5.0** — Standard Display starts with two water shades, a 30 m safety contour and spot soundings off. Configure [presentation profiles](../../../docs/presentation-api.md#configure-the-server) under `config.presentation`.
+**Chart display** — Standard Display starts with two water shades, a 30 m safety contour and spot soundings off. Configure [presentation profiles](../../../docs/presentation-api.md#configure-the-server) under `config.presentation`.
 
 Each [configured S-57 source](../../../docs/deployment.md#configure-the-charts) has its own layer ID. Object search and vector downloads are enabled by default. Set `features: false` under `config.server` to disable both.
 
@@ -28,7 +28,7 @@ When packaging this chart for air-gapped use, supply the operations guide and [G
 
 ## Install or upgrade a single replica
 
-Use the target cluster's Rancher kubeconfig. From this directory the following commands validate and apply the release to an existing namespace. You can replace `.` with the packaged `rustmapserver-0.5.0.tgz` path.
+Use the target cluster's Rancher kubeconfig. From this directory the following commands validate and apply the release to an existing namespace. You can replace `.` with the packaged `rustmapserver-0.6.0.tgz` path.
 
 ```sh
 helm lint . -f values-rancher.yaml

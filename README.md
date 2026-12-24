@@ -12,7 +12,7 @@ Use Podman on Linux amd64. Extract your S-57 charts into `./charts`, keeping eac
 podman volume create --ignore --uid 65532 --gid 65532 rustmap-cache
 podman run --rm --read-only -p 127.0.0.1:8080:8080 \
   -v "$PWD/charts:/charts:ro" -v rustmap-cache:/cache \
-  ghcr.io/ashapira/rustmapserver:0.5.0
+  ghcr.io/ashapira/rustmapserver:0.6.0
 ```
 
 Open [the layer directory](http://127.0.0.1:8080/) and select **Open viewer** for **Local charts**. Click the map to inspect an object. Use **Chart settings** to show soundings, change depth units or adjust the display. Press Ctrl+C in the terminal to stop the server.
@@ -21,6 +21,7 @@ Open [the layer directory](http://127.0.0.1:8080/) and select **Open viewer** fo
 
 ## Documentation
 
+- [Offline world basemap and chart extents](docs/basemap.md)
 - [Viewer guide](docs/presentation.md) · [GIS connections and queries](docs/services.md) · [Display profiles and API](docs/presentation-api.md)
 - [Deployment and offline use](docs/deployment.md) · [Compose](deploy/compose/README.md) · [Helm](deploy/helm/rustmapserver/README.md) · [Operations](docs/operations.md)
 - [Build from source](docs/source.md) · [Command line](docs/command-line.md) · [Verification](docs/offline-checks.md) · [Presentation design](docs/presentation-design.md)

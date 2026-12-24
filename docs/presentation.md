@@ -11,7 +11,7 @@ Open a layer and choose **Chart settings** at the top right. On small screens, l
 1. Leave **Chart detail** on **Standard** for the usual chart objects, including the coastline, buoys, beacons and lights. **All** adds other chart information. Labels, survey quality and review overlays have their own controls.
 2. Switch on **Depth soundings** to see individual measured depths. **Depth contours** adds other charted depth lines. The selected safety contour stays visible when available. Turn on **Place names** if you want geographic labels.
 3. Pick **Depth units** and enter the **Safety contour** in those units. Check the unit next to the input. Changing units converts the values already entered.
-4. Choose **Apply**. Read the depth units and any contour notice below the map. Use **Cancel**, the close button or Escape to discard edits before applying.
+4. Choose **Apply**. Click a chart object to check its cell’s safety contour. Use **Cancel**, the close button or Escape to discard edits before applying.
 
 The **Profile** menu appears when the operator has supplied additional settings. Selecting a profile fills the entire form. The **Standard** and **All** detail buttons clear object overrides and keep your depth and text choices. **Custom** opens the object list. The day, dusk and night palettes are always available above the map.
 
@@ -21,7 +21,7 @@ The browser remembers applied settings for this viewer path and layer when local
 
 The built-in Standard profile uses metres, two water shades and a requested safety contour of 30 m. That value is a display default. It gives no assurance about a vessel's clearance.
 
-The server looks for the requested depth line in **each chart cell**. If you enter 8 m and the available lines are 5 m and 10 m, the chart highlights 10 m. Another cell may have an 8 m line. The footer can therefore show a range. If no line is deep enough, the footer reports an unavailable contour. In that cell the colours still use the requested value and the viewer draws no substitute line.
+The server looks for the requested depth line in **each chart cell**. If you enter 8 m and the available lines are 5 m and 10 m, the chart highlights 10 m. Another cell may have an 8 m line. If no line is deep enough, the colours still use the requested value and the viewer draws no substitute line.
 
 **Safety depth** controls emphasis on individual soundings. With a safety depth of 7 m, a sounding of 7 m is emphasized and one of 8 m is not. Changing this field leaves the contour selection intact. Turn on soundings to see the effect.
 

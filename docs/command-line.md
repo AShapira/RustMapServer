@@ -21,13 +21,13 @@ Start the Podman machine on Windows or macOS. On Linux, use the local Podman eng
 
 ```sh
 podman info
-podman build -f Containerfile -t localhost/rustmapserver:0.5.0 .
+podman build -f Containerfile -t localhost/rustmapserver:0.6.0 .
 ```
 
 If the Windows WSL machine pulls the base image but the build reports `Could not resolve host: cdn.alpinelinux.org`, retry with the machine’s network for the build steps. Use the regular run command below to serve the charts. [Podman build networking](https://docs.podman.io/en/latest/markdown/podman-build.1.html#network-mode)
 
 ```sh
-podman build --network=host -f Containerfile -t localhost/rustmapserver:0.5.0 .
+podman build --network=host -f Containerfile -t localhost/rustmapserver:0.6.0 .
 ```
 
 Create a `data/podman-charts` directory in the checkout and extract one or more S-57 exchanges into it. For the map example below, download the NOAA Long Beach to Atlantic Beach cell and extract its ZIP into that directory. The server scans subdirectories, so an `ENC_ROOT` folder inside the mount is fine. Keep each `.000` base cell and its numbered updates together. [Download the sample cell from NOAA](https://charts.noaa.gov/ENCs/US5NY1BH.zip) · [NOAA S-57 chart catalogue](https://charts.noaa.gov/ENCs/ENCs.shtml)
@@ -47,7 +47,7 @@ chartDir="$(cd data/podman-charts && pwd)"
 Start the server with this command in either shell. The image runs as UID 65532, so its user needs read access to the chart files and traversal access to the mounted directories. The command mounts the originals and container root filesystem read-only, disables container swap with equal memory limits, and publishes port 8080 on this workstation. On SELinux-enforcing Linux, use `:ro,Z` for a dedicated chart directory that Podman can relabel. [Podman volume and resource options](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
 
 ```sh
-podman run -d --name enc-server --read-only --read-only-tmpfs=false --cap-drop=all --security-opt=no-new-privileges --ulimit core=0:0 --memory=2g --memory-swap=2g -p 127.0.0.1:8080:8080 -v "${chartDir}:/charts:ro" localhost/rustmapserver:0.5.0 --listen 0.0.0.0:8080 --public-url http://127.0.0.1:8080 --charts /charts
+podman run -d --name enc-server --read-only --read-only-tmpfs=false --cap-drop=all --security-opt=no-new-privileges --ulimit core=0:0 --memory=2g --memory-swap=2g -p 127.0.0.1:8080:8080 -v "${chartDir}:/charts:ro" localhost/rustmapserver:0.6.0 --listen 0.0.0.0:8080 --public-url http://127.0.0.1:8080 --charts /charts
 ```
 
 Open the health check in a browser. It returns `ready` when indexing finishes. Then open the sample map to see a 768 × 640 PNG of the New York cell. For your own charts, connect QGIS to `http://127.0.0.1:8080/wms`, add the `enc` layer and zoom to its extent. One layer serves all the cells in the mount. [Health check](http://127.0.0.1:8080/healthz) · [WMS capabilities](http://127.0.0.1:8080/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities) · [Sample map](http://127.0.0.1:8080/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=enc&STYLES=day&SRS=EPSG:4326&BBOX=-73.710,40.600,-73.665,40.625&WIDTH=768&HEIGHT=640&FORMAT=image/png)

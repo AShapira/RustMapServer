@@ -1,7 +1,7 @@
 //! Pixel hit testing against the same source geometry and portrayal rules as the map.
 //! A pick inspects the chart object, not glyphs in the final bitmap.
 use super::{Catalogue, Cell, Context, Geometry, Map, Projection};
-use crate::chart::Polygon;
+use crate::chart::{CellMeta, Polygon};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -75,6 +75,12 @@ fn line_distance(proj: &Projection<'_>, line: &[XY], p: XY) -> f64 {
     min
 }
 
+#[derive(Serialize)]
+pub struct CellBox<'a> {
+    pub id: &'a str,
+    pub scale: u32,
+}
+
 pub struct Pick<'a> {
     map: &'a Map,
     pixel: XY,
@@ -82,6 +88,7 @@ pub struct Pick<'a> {
     tolerance: f64,
     limit: usize,
     catalogue: &'static Catalogue,
+    covered: bool,
     pub hits: Vec<Hit>,
 }
 
@@ -103,20 +110,66 @@ impl<'a> Pick<'a> {
             tolerance: tolerance as f64,
             limit,
             catalogue: Catalogue::get()?,
+            covered: false,
             hits: Vec::new(),
         })
     }
 
-    pub fn visit(&mut self, layer: &str, cell: &Cell) {
-        let [west, _, east, _] = cell.meta.bbox;
+    fn projection(&self, cell: &CellMeta) -> Projection<'a> {
+        let [west, _, east, _] = cell.bbox;
         let meridian = (west + if east < west { east + 360. } else { east }) * 0.5;
         let [left, _, right, _] = self.map.geographic_bounds();
         let center = left + (right - left) * self.pixel[0] / self.map.width as f64;
-        let projection = Projection {
+        Projection {
             map: self.map,
             meridian,
             shift: ((center - meridian) / 360.).round() * 360.,
-        };
+        }
+    }
+
+    /// Boxes sit behind chart coverage, including chart pixels with no object hit.
+    /// Use the same metatile scale as drawing and include the one-pixel outline.
+    pub fn cell_boxes<'b>(&self, cells: &'b [CellMeta], multiplier: f64) -> Vec<CellBox<'b>> {
+        if self.covered || !self.hits.is_empty() {
+            return Vec::new();
+        }
+        let scale = self.map.scale();
+        let [x, y] = self.pixel;
+        let mut boxes = Vec::new();
+        // An overview pixel can span dozens of neighboring harbor charts.
+        // Prefer containment. Only snap to an edge if nothing contains the click.
+        let mut nearest = 1.;
+        for cell in cells {
+            if cell.in_scale(scale, Some(multiplier)) {
+                continue;
+            }
+            let [w, s, e, n] = cell.bbox;
+            let projection = self.projection(cell);
+            let [left, top] = projection.pixel([w, n]);
+            let [right, bottom] = projection.pixel([e, s]);
+            let distance = (left - x)
+                .max(x - right)
+                .max(top - y)
+                .max(y - bottom)
+                .max(0.);
+            if distance > nearest {
+                continue;
+            }
+            if distance < nearest {
+                boxes.clear();
+                nearest = distance;
+            }
+            boxes.push(CellBox {
+                id: &cell.id,
+                scale: cell.scale,
+            });
+        }
+        boxes.sort_unstable_by_key(|b| (b.scale, b.id));
+        boxes
+    }
+
+    pub fn visit(&mut self, layer: &str, cell: &Cell) {
+        let projection = self.projection(&cell.meta);
         let p = self.pixel;
         let covered = |area: &Polygon| contains(&projection, area, p);
         if !cell.meta.coverage.iter().any(covered) || cell.meta.exclusions.iter().any(covered) {
@@ -125,6 +178,7 @@ impl<'a> Pick<'a> {
         // A finer opaque chart replaces coarser charts at this pixel. Overlays
         // are transparent and can contribute additional features.
         if cell.meta.usage != 99 {
+            self.covered = true;
             self.hits.clear();
         }
         let scale = self.map.scale();

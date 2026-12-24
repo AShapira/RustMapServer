@@ -16,3 +16,7 @@ PERMIT.TXT
 *.000
 *.zip
 !/portrayal/style-library.zip
+
+/.venv-basemap/
+.basemap-scratch/
+*.gpkg

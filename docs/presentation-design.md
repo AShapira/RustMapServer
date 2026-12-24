@@ -70,7 +70,7 @@ The first screen contains the frequent choices. **Advanced settings** exposes se
 
 The storage key includes the discovery version, viewer pathname and layer ID. On load the viewer checks the saved defaults, field set, list membership, ranges and enum values. Storage failure leaves the session usable. The palette remains a separate map control. The viewer emits differences from the server default, including explicit empty lists when necessary. It fixes the UTC date once per view. Switching WMS and WMTS, retrying individual images and opening the inspector all retain the effective parameters. A map click reuses the exact displayed image URL, adding the pick operation and pixel.
 
-The current render generation owns the canvas, contour summary, statistics and protected notices. Old results cannot replace a newer view. A server revision change stops the mosaic and asks the user to reload. The narrow-screen dialog fills the viewport, uses a wrapping section list and scrolls the fields separately from the action buttons. Disabled actions, inline validation, focus outlines and textual status supplement colour.
+The current render generation owns the canvas, review status, statistics and protected notices. Old results cannot replace a newer view. A server revision change stops the mosaic and asks the user to reload. The narrow-screen dialog fills the viewport, uses a wrapping section list and scrolls the fields separately from the action buttons. Disabled actions, inline validation, focus outlines and textual status supplement colour.
 
 ## Chart selection and visibility
 
@@ -102,7 +102,7 @@ Let **L** be the area's lower bound and **S** the effective safety threshold. Th
 | Four shades and L below the deep cutoff | `DEPMD` |
 | Remaining water | `DEPDW` |
 
-The optional shallow pattern applies to `DEPVS` and `DEPMS`. Dredged areas retain their own treatment. A next-deeper selection can exceed the requested deep cutoff and eliminate a band. This is why the editor previews requested values while the footer reports the actual range. Each image returns a bounded summary over cells processed, excluding overlay-only cells. A fine-scale cell may subsequently cover a coarser one. Inspect a feature for its individual cell's value.
+The optional shallow pattern applies to `DEPVS` and `DEPMS`. Dredged areas retain their own treatment. A next-deeper selection can exceed the requested deep cutoff and eliminate a band. The editor previews the requested values. The image response header reports the actual range. Each image returns a bounded summary over cells processed, excluding overlay-only cells. A fine-scale cell may subsequently cover a coarser one. Inspect a feature for its individual cell's value.
 
 ### Dangers and accuracy
 

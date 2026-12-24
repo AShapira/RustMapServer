@@ -3,7 +3,7 @@
   background: #92e0d4; border-radius: 8px; color: #102b3b; font-weight: 650;
 }
 #chartSettings:hover, #presentation #applySettings:hover {background:#baf5e9}
-#chartStatus {color:#b2ebdf; white-space:normal; font-variant-numeric:tabular-nums}
+#reviewStatus {color:#b2ebdf; white-space:normal; font-variant-numeric:tabular-nums}
 #standardNow {background:#ffe198; color:#473307; font-size:12px; border-radius:5px; padding:4px 8px}
 #presentation {
   --edge: #d9e4e8; --ink:#142f43; --teal:#096963;

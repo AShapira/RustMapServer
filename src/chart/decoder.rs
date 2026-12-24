@@ -313,7 +313,7 @@ fn xy(geom: &OgrGeometry) -> Result<Vec<[f64; 2]>, String> {
         .collect()
 }
 
-fn flatten(geom: &OgrGeometry, emit: &mut impl FnMut(Geometry)) -> Result<(), String> {
+pub(crate) fn flatten(geom: &OgrGeometry, emit: &mut impl FnMut(Geometry)) -> Result<(), String> {
     if geom.is_empty() {
         return Ok(());
     }

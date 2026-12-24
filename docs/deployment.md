@@ -1,17 +1,19 @@
 # Running RustMapServer in an air-gapped network
 
-Use the same version of the image and deployment files for your onshore GIS. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.5.0` or [build the matching image](source.md#build-and-audit-the-image). Mirror it in your internal registry along with NGINX if you use Compose. The viewer, chart symbols, fonts and GDAL data are bundled. The site supplies the S-57 charts. No external map services or package downloads are needed at runtime.
+Use the same version of the image and deployment files for your onshore GIS. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.6.0` or [build the matching image](source.md#build-and-audit-the-image). Mirror it in your internal registry along with NGINX if you use Compose. The viewer, chart symbols, fonts and GDAL data are bundled. The site supplies the S-57 charts. No external map services or package downloads are needed at runtime.
 
 Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. For single-layer use without YAML, see the [command-line guide](command-line.md).
 
 | Mount | Contents | Access |
 | --- | --- | --- |
 | /config | config.yaml or Helm ConfigMap | Read only |
-| /charts | Original S-57 deliveries | Read only, including traversal of parent directories |
+| /charts | Original S-57 deliveries and optional [world GeoPackage](basemap.md) | Read only, including traversal of parent directories |
 | /cache | Dedicated private storage per server, persistent or pod-local | Read/write by UID 65532 |
 | /opt/rustmapserver/samples/s63 | Optional test-only 5.1.zip | Read only |
 
 For the scalable profile follow the [production operations guide](operations.md), including its maintenance procedure for deployments with more than one replica.
+
+To enable the [world basemap and chart extents](basemap.md), place the prepared file at `/charts/basemaps/world.gpkg` and add `overview: {coastline: basemaps/world.gpkg}` alongside `sources`. Helm uses `config.overview`. Build the image from this source tree for this feature.
 
 ## Configure the charts
 

@@ -12,7 +12,11 @@ The default image serves the `local` layer. With [custom YAML](deployment.md#con
 
 ## Display a map
 
+The viewer shows the zoom level, current map scale and coordinate system beside the distance ruler. The scale uses ground resolution at the centre of the displayed map and a standard 0.28 mm pixel. It changes with latitude and zoom. The scale in the cell selector is the chart's compilation scale.
+
 Add a WMS connection, select a layer and zoom to a covered area. A large extent may include gaps. Zoom in if detailed charts are missing. WMS returns PNG images up to 4096 × 4096 pixels in EPSG:3857, EPSG:4326 or CRS:84. WMTS serves 256 × 256 PNGs on the `WebMercatorQuad` grid at zoom levels 0–22 when enabled.
+
+If `/layers` advertises `overview` for a layer, append `&ENC_OVERVIEW=true` to WMS GetMap or WMTS GetTile requests and their corresponding GetFeatureInfo requests. This adds the [offline world background and out-of-scale cell extents](basemap.md). The built-in viewer enables it automatically. Omit the parameter for the original chart-only rendering.
 
 The following WMS 1.3.0 request covers part of NOAA cell US5NY1BH. For EPSG:4326, WMS 1.3.0 takes latitude first. WMS 1.1.1 and CRS:84 use longitude first.
 
@@ -24,7 +28,7 @@ Both services advertise day, dusk and night palettes and named display profiles.
 
 ## Search chart objects
 
-In the viewer, zoom to level 10 or closer and choose **Search objects**. Select a class, optionally enter part of a name and choose **Search**. Select a result to zoom to its geometry. The viewer highlights up to 25 matches in cyan and the selected one in amber. The search covers the visible area of the layer, including objects hidden by display settings.
+In the viewer, zoom to level 10 or closer and choose **Search objects**. Select a class, optionally enter part of a name and choose **Search**. Select a result to zoom to its geometry. The viewer highlights up to 25 matches in cyan and the selected one in amber. The search covers the visible area of the layer, including objects hidden by display settings. Clicking the map keeps the search results open. Press Escape to dismiss object details and again to close search.
 
 The read-only feature service exposes complete S-57 geometries and public attributes by default. Disable search and downloads with `server.features: false` in YAML. The IHO test layer and command-line mode have no feature service.
 
@@ -43,6 +47,8 @@ ogrinfo -ro OAPIF:http://127.0.0.1:8080/features/ local.BOYLAT -so
 ## Identify chart objects
 
 Click a chart object in the viewer or send `GetFeatureInfo` using the same layer, style, image parameters and presentation options as the displayed map. Pixels start at zero in the upper left. The viewer ranks nearby points first, then lines and containing areas. Click the underlying geometry or symbol anchor. Text offsets and label collisions can affect what you see.
+
+With `ENC_OVERVIEW=true` on a single S-57 layer, the JSON response can also include a top-level `cell_boxes` array where the click falls outside rendered chart coverage. Each entry has an `id` and a compilation scale denominator `scale`. Entries are sorted by increasing denominator, then cell ID. If no box contains the pixel centre, the closest outline within one image pixel can match. These navigation choices are separate from `features` and are independent of `FEATURE_COUNT` and `BUFFER`.
 
 | Service | Pixel parameters | Additional parameters |
 | --- | --- | --- |

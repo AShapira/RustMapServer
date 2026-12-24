@@ -1,5 +1,6 @@
 """Smoke test a running YAML deployment with Playwright and Chromium."""
 import argparse
+import math
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -8,7 +9,7 @@ from playwright.sync_api import sync_playwright
 
 def exercise_presentation(page, base):
     def ready():
-        # Status text can wrap and resize the map, triggering another render.
+        # Footer changes can resize the map and trigger another render.
         page.wait_for_function("""() => {
             const c = document.querySelector('#chart');
             return c.height===c.parentElement.clientHeight && c.width===c.parentElement.clientWidth &&
@@ -45,7 +46,8 @@ def exercise_presentation(page, base):
     with page.expect_request(lambda r: "REQUEST=GetMap" in r.url and "ENC_SAFETY_CONTOUR=8" in r.url) as render:
         page.click("#applySettings")
     ready()
-    assert page.is_visible("#standardNow") and "feet" in page.inner_text("#chartStatus")
+    assert page.is_visible("#standardNow") and page.inner_text("#reviewStatus") == "2025-01-01"
+    assert "Safety contour" not in page.inner_text("footer") and "Depths in" not in page.inner_text("footer")
 
     def enc(request):
         return {k: v for k, v in parse_qs(urlsplit(request.url).query).items() if k.startswith("ENC_")}
@@ -54,6 +56,7 @@ def exercise_presentation(page, base):
         page.click("#chart", position={"x": 205, "y": 221})
     assert enc(render.value) == enc(pick.value)
     assert enc(render.value)["ENC_HIDE_CLASSES"] == ["BOYLAT"]
+    assert enc(render.value)["ENC_DEPTH_UNITS"] == ["feet"]
     if page.is_visible("#wmts"):
         with page.expect_request(lambda r: "REQUEST=GetTile" in r.url) as tile:
             page.click("#wmts")
@@ -61,9 +64,9 @@ def exercise_presentation(page, base):
         ready()
     page.reload()
     ready()
-    assert "feet" in page.inner_text("#chartStatus")
     page.set_viewport_size({"width": 390, "height": 744})
     page.click("#chartSettings")
+    assert page.input_value("#enc-depth_units") == "feet"
     assert page.is_checked("#enc-group-soundings")
     page.click("#advancedSettings")
     for name in ["Depths", "Objects", "Text", "Symbols", "Accuracy", "Dates", "Updates"]:
@@ -71,8 +74,71 @@ def exercise_presentation(page, base):
         assert page.locator("#settingsBody").evaluate("el => el.scrollWidth <= el.clientWidth")
     page.click("#restoreSettings")
     ready()
-    assert page.is_hidden("#standardNow") and "metres" in page.inner_text("#chartStatus")
+    assert page.is_hidden("#standardNow") and page.is_hidden("#reviewStatus")
+    page.click("#chartSettings")
+    assert page.input_value("#enc-depth_units") == "metres"
+    page.click("#cancelSettings")
     page.set_viewport_size({"width": 1280, "height": 720})
+
+
+def exercise_boxes(page, data):
+    page.click("#world")
+    ready = "document.querySelector('#meter').style.width==='0px'"
+    page.wait_for_function(ready)
+    assert page.input_value("#region") == "world"
+    assert "Click a chart" not in page.inner_text("#map")
+    ruler = page.locator("#scale").bounding_box()
+    zoom = page.locator("#z").bounding_box()
+    assert 0 <= zoom["x"] - ruler["x"] - ruler["width"] <= 12
+    assert abs((ruler["y"] + ruler["height"]/2) - (zoom["y"] + zoom["height"]/2)) < 1
+    # Pick a chart away from the world edges and the map controls.
+    target = next((c for c in data["cells"] if c["center"] and abs(c["center"][1]) < 60
+                   and abs(c["center"][0]) < 130), None)
+    if target is None:
+        return
+    lon, lat = target["center"]
+    canvas = page.locator("#chart")
+    assert canvas.evaluate("el => getComputedStyle(el).cursor") == "default"
+    bounds = canvas.bounding_box()
+    # Project the viewer's rounded latitude limit before rounding the fitted world to pixels.
+    span = math.asinh(math.tan(math.radians(85.05112878))) / math.pi
+    side = math.floor(min(bounds["width"] - 32, (bounds["height"] - 32) / span))
+    circumference = 2 * math.pi * 6378137
+    assert page.inner_text("#mapRatio") == f"1:{round(circumference / side / .00028):,}"
+    position = {"x": bounds["width"]/2 + side*lon/360,
+                "y": bounds["height"]/2 - side*math.asinh(math.tan(math.radians(lat)))/(2*math.pi)}
+    with page.expect_response(lambda r: "GetFeatureInfo" in r.url) as result:
+        canvas.click(position=position)
+    choices = result.value.json().get("cell_boxes", [])
+    assert choices and choices == sorted(choices, key=lambda c: (c["scale"], c["id"]))
+    if len(choices) > 1:
+        page.wait_for_selector(".cellChoices")
+        assert page.locator(".cellChoices strong").all_text_contents() == [c["id"] for c in choices]
+        buttons = page.locator(".cellChoices button")
+        preview = page.locator("#cellPreview div")
+        assert not preview.count()
+        cells = {c["id"]: c for c in data["cells"]}
+        for i, choice in enumerate(choices[:2]):
+            buttons.nth(i).hover()
+            assert page.locator(".cellChoices .previewing strong").all_text_contents() == [choice["id"]]
+            west, _, east, _ = cells[choice["id"]]["bounds"]
+            assert preview.count() == (2 if west > east else 1)
+            assert page.is_hidden("#pin")
+            width = sum(preview.evaluate_all("boxes => boxes.map(b => parseFloat(b.style.width))"))
+            assert abs(width - (east-west if west <= east else 360+east-west)*side/360) < 1
+        page.locator("#pickTitle").hover()
+        assert not preview.count() and page.is_visible("#pin")
+        page.keyboard.press("Tab")
+        assert preview.count() and buttons.first.evaluate("el => el === document.activeElement")
+        page.keyboard.press("Enter")
+    page.wait_for_function("id => document.querySelector('#region').value === id", arg=choices[0]["id"])
+    page.wait_for_function(ready)
+    level = int(page.inner_text("#zoomLevel")[1:])
+    center = next(c["center"] for c in data["cells"] if c["id"] == choices[0]["id"])
+    resolution = circumference * math.cos(math.radians(center[1])) / (256 * 2**level)
+    assert page.inner_text("#mapRatio") == f"1:{round(resolution / .00028):,}"
+    assert page.is_hidden("#pick") and not page.locator("#cellPreview div").count()
+    assert not page.inner_text("#msg")
 
 
 def exercise(page, base):
@@ -128,13 +194,16 @@ def exercise(page, base):
         assert cells, layer
         page.goto(base + "viewer?" + urlencode({"layer": layer}))
         page.wait_for_selector("#region option", state="attached")
-        assert page.input_value("#region") == cells[0]
+        overview = data["layer"].get("overview")
+        assert page.input_value("#region") == ("catalog" if overview else cells[0])
         assert page.locator("#wmts").is_visible() == site["wmts"]
         for warning in data["warnings"]:
             assert warning in page.inner_text("#conflicts")
         page.wait_for_function("document.querySelector('#meter').style.width==='0px'")
         assert page.locator("#searchToggle").is_visible() == (site["features"] and not sample)
         assert not page.inner_text("#msg")
+        if overview:
+            exercise_boxes(page, data)
         for cell in cells[:2]:
             page.select_option("#region", cell)
             page.click("#reset")
@@ -232,6 +301,16 @@ def exercise_search(page, base):
       return p.some((v,i) => i%4===0 && v===255 && p[i+1]===190 && p[i+2]===64);
     }"""
     assert page.evaluate(amber)
+    # Inspecting a matching object keeps the search, selection and overlay available.
+    page.click("#chart", position={"x": 780, "y": 350})
+    page.wait_for_selector("#pick h2")
+    assert page.input_value("#objectName") == "a34" and page.evaluate(amber)
+    assert result.get_attribute("aria-pressed") == "true"
+    assert page.is_visible("#searchPanel") and page.is_visible("#searchToggle")
+    assert page.locator("#searchPanel").evaluate("""panel =>
+      panel.getBoundingClientRect().bottom < document.querySelector('#pick').getBoundingClientRect().top""")
+    page.keyboard.press("Escape")
+    assert page.is_hidden("#pick") and page.is_visible("#searchPanel")
     if page.locator("#wmts").is_visible():
         page.click("#wmts")
         page.wait_for_function(ready)
@@ -263,6 +342,26 @@ def exercise_search(page, base):
     assert not requests, requests
     page.keyboard.press("Escape")
     assert page.locator("#searchPanel").is_hidden()
+    for width, height in [(1200, 820), (390, 844)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_function("width => document.querySelector('#chart').width === width", arg=width)
+        page.wait_for_function(ready)
+        bounds = page.locator("#chart").bounding_box()
+        page.click("#chart", position={"x": bounds["width"]*.7, "y": bounds["height"]*.65})
+        page.wait_for_selector("#pick h2")
+        page.click("#searchToggle", timeout=3000)
+        assert page.is_visible("#pick")
+        assert page.locator("#pick").evaluate("""el => {
+            const d = el.getBoundingClientRect();
+            return ['searchToggle', 'searchPanel'].every(id => {
+              const r = document.getElementById(id).getBoundingClientRect();
+              return r.bottom <= d.top || r.top >= d.bottom || r.right <= d.left || r.left >= d.right;
+            });
+        }""")
+        page.click("#dismiss")
+        assert page.is_visible("#searchPanel")
+        page.click("#searchToggle")
+    page.set_viewport_size({"width": 1200, "height": 820})
     assert not errors, errors
 
 

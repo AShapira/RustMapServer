@@ -354,14 +354,14 @@ impl Presentation {
         let mut s = base.clone();
         if query
             .keys()
-            .any(|k| k.starts_with("ENC_") && k != "ENC_PROFILE")
+            .any(|k| k.starts_with("ENC_") && !matches!(k.as_str(), "ENC_PROFILE" | "ENC_OVERVIEW"))
         {
             let mut obj = serde_json::to_value(base).unwrap();
             for (key, v) in query {
                 let Some(name) = key.strip_prefix("ENC_") else {
                     continue;
                 };
-                if name == "PROFILE" {
+                if matches!(name, "PROFILE" | "OVERVIEW") {
                     continue;
                 }
                 let dest = obj

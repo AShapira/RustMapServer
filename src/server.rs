@@ -94,6 +94,7 @@ impl Options {
     }
 }
 struct Holdings {
+    basemap: Option<render::Basemap>,
     registry: Registry,
     sample: bool,
     test: Option<IhoTestExchange>,
@@ -107,6 +108,11 @@ impl Holdings {
         let bytes = usize::try_from(u64::from(options.cache_mib) * 1024 * 1024)
             .map_err(|_| "cache size exceeds address space")?;
         if let Some(cfg) = &options.file {
+            let basemap = cfg
+                .overview
+                .as_ref()
+                .map(render::Basemap::load)
+                .transpose()?;
             let mut registry = Registry::load(cfg, bytes, storage)?;
             let test = if cfg.s63_sample.enabled {
                 match IhoTestExchange::mounted_sample() {
@@ -126,6 +132,7 @@ impl Holdings {
                 return Err("No chart sources available".into());
             }
             return Ok(Self {
+                basemap,
                 registry,
                 sample: test.is_some(),
                 test,
@@ -147,6 +154,7 @@ impl Holdings {
             .map(IhoTestExchange::open)
             .transpose()?;
         Ok(Self {
+            basemap: None,
             registry,
             sample: false,
             test,
@@ -405,6 +413,16 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
             }
             let content_type = info.as_ref().map_or("image/png", |q| q.format);
             let protected = requested.iter().any(|(name, _)| name == ogc::TEST);
+            if requested[0].1.overview && (protected || snapshot.holdings.basemap.is_none()) {
+                return ogc_error(
+                    version,
+                    Error::new(
+                        "InvalidParameterValue",
+                        "ENC_OVERVIEW",
+                        "Overview unavailable for requested layer",
+                    ),
+                );
+            }
             let viewport = protected
                 && tile
                 && info.is_none()
@@ -421,8 +439,16 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                 tokio::task::spawn_blocking(move || {
                     let _slot = slot;
                     let catalog = holdings.plain(&requested[0].0)?;
+                    let generation = if requested[0].1.overview {
+                        cache::key(&[
+                            &catalog.generation,
+                            &holdings.basemap.as_ref().unwrap().fingerprint,
+                        ])
+                    } else {
+                        catalog.generation
+                    };
                     crate::tiles::render(
-                        &catalog.generation,
+                        &generation,
                         &tile,
                         &map,
                         rt.groups.as_ref(),
@@ -629,6 +655,7 @@ fn identify(
     };
     let mut warnings = Vec::new();
     let mut hits = Vec::new();
+    let mut boxes = Vec::new();
     let mut location = [0.; 2];
     for name in &query.layers {
         let style = &requested
@@ -648,6 +675,11 @@ fn identify(
         )?;
         location = pick.location;
         let [x, y] = location;
+        let overview = holdings
+            .basemap
+            .as_ref()
+            .filter(|_| style.overview)
+            .map(|b| b.config.scale_multiplier);
         // Query the catalogue at the pixel instead of loading every cell
         // in a potentially large WMS viewport.
         visit_layer(
@@ -657,6 +689,7 @@ fn identify(
             crate::chart::View {
                 bbox: [x, y, x, y],
                 scale: view.scale(),
+                overview,
                 allow_disk,
                 update_review: false,
             },
@@ -666,9 +699,21 @@ fn identify(
                 Ok(())
             },
         )?;
+        // Only the single-layer viewer can navigate directly by cell identifier.
+        if let Some(multiplier) =
+            overview.filter(|_| requested.len() == 1 && query.format == "application/json")
+        {
+            boxes = pick.cell_boxes(holdings.plain(name)?.cells(), multiplier);
+        }
         hits.extend(pick.hits);
     }
-    Ok(ogc::info::encode(query.format, location, &hits, &warnings))
+    Ok(ogc::info::encode(
+        query.format,
+        location,
+        &hits,
+        &warnings,
+        &boxes,
+    ))
 }
 
 fn picture(
@@ -684,6 +729,18 @@ fn picture(
     let mut embedded = Vec::new();
     let warnings = viewport_warnings.unwrap_or(&mut embedded);
     let mut canvas = render::Canvas::new(map)?;
+    let overview = holdings.basemap.as_ref().filter(|_| layers[0].1.overview);
+    if let Some(base) = overview {
+        canvas.basemap(map, base)?;
+        // Paint under every eligible chart, including charts of other requested layers.
+        for (name, _) in layers {
+            canvas.cell_boxes(
+                map,
+                holdings.plain(name)?.cells(),
+                base.config.scale_multiplier,
+            );
+        }
+    }
     for (name, style) in layers {
         let mut view = map.clone();
         view.palette = style.palette;
@@ -695,6 +752,7 @@ fn picture(
             crate::chart::View {
                 bbox,
                 scale: map.scale(),
+                overview: overview.map(|b| b.config.scale_multiplier),
                 allow_disk,
                 update_review: view.settings.update_review,
             },
@@ -753,6 +811,9 @@ fn delivery(holdings: &Holdings, config: Option<&Config>) -> String {
     let mut digest = Sha256::new();
     for layer in holdings.registry.layers.values() {
         digest.update(layer.catalog.generation);
+    }
+    if let Some(b) = &holdings.basemap {
+        digest.update(b.fingerprint);
     }
     digest.update([u8::from(holdings.sample)]);
     digest.update(crate::tiles::revision());
@@ -1079,6 +1140,7 @@ mod tests {
         let rt = build_runtime(
             &opts,
             Arc::new(Holdings {
+                basemap: None,
                 registry: Registry::default(),
                 sample: false,
                 test: None,

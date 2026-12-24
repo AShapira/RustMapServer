@@ -5,6 +5,7 @@ pub mod registry;
 mod source;
 use crate::cache::{self as disk, Part};
 pub use decoder::decode_exchange;
+pub(crate) use decoder::flatten;
 use sha2::{Digest, Sha256};
 use source::{cell_id, collect, read_parts, Source};
 
@@ -48,6 +49,13 @@ pub struct CellMeta {
     pub exclusions: Vec<Polygon>,
     /// Sorted S-57 object layer acronyms, discovered without decoding the records.
     pub classes: Vec<ObjectClass>,
+}
+
+impl CellMeta {
+    pub fn in_scale(&self, scale: f64, overview: Option<f64>) -> bool {
+        (overview.is_none() && self.usage == 1)
+            || scale <= f64::from(self.scale) * overview.unwrap_or(4.)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +163,7 @@ impl Cell {
 pub struct View {
     pub bbox: [f64; 4],
     pub scale: f64,
+    pub overview: Option<f64>,
     pub allow_disk: bool,
     pub update_review: bool,
 }
@@ -415,7 +424,12 @@ impl Catalog {
     }
 
     /// Coarse-to-fine for raster compositing. Overlay cells are always last.
-    fn select_indices(&self, bbox: [f64; 4], scale: f64) -> Result<Vec<usize>, String> {
+    fn select_indices(
+        &self,
+        bbox: [f64; 4],
+        scale: f64,
+        overview: Option<f64>,
+    ) -> Result<Vec<usize>, String> {
         if !bbox.iter().all(|v| v.is_finite())
             || bbox[1] > bbox[3]
             || !scale.is_finite()
@@ -428,7 +442,7 @@ impl Catalog {
             .into_iter()
             .filter(|&i| {
                 let meta = &self.metadata[i];
-                meta.usage == 1 || scale <= f64::from(meta.scale) * 4.0
+                meta.in_scale(scale, overview)
             })
             .collect();
         indices.sort_by(|a, b| {
@@ -455,6 +469,7 @@ impl Catalog {
             View {
                 bbox,
                 scale,
+                overview: None,
                 allow_disk: true,
                 update_review: false,
             },
@@ -467,7 +482,7 @@ impl Catalog {
         view: View,
         mut draw: impl FnMut(&Cell) -> Result<(), String>,
     ) -> Result<(), String> {
-        for i in self.select_indices(view.bbox, view.scale)? {
+        for i in self.select_indices(view.bbox, view.scale, view.overview)? {
             let cell = self.acquire(i, view.allow_disk)?;
             if view.update_review && cell.meta.has_increment {
                 self.ensure_review(i, &cell, view.allow_disk)?;
@@ -729,6 +744,7 @@ mod tests {
         let view = || View {
             bbox: cell.meta.bbox,
             scale: 1.0,
+            overview: None,
             allow_disk: true,
             update_review: true,
         };

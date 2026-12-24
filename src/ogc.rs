@@ -126,6 +126,7 @@ impl Query {
 }
 
 pub struct Style {
+    pub overview: bool,
     pub palette: Palette,
     pub settings: Arc<DisplaySettings>,
 }
@@ -194,7 +195,18 @@ fn style(
     let settings = profiles
         .resolve(profile, &q.0, today)
         .map_err(|reason| Error::new("InvalidParameterValue", "ENC", reason))?;
+    let overview = match q
+        .get("ENC_OVERVIEW")
+        .unwrap_or("false")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "true" | "1" => true,
+        "false" | "0" => false,
+        _ => return Err(Error::invalid("ENC_OVERVIEW")),
+    };
     Ok(Style {
+        overview,
         palette,
         settings: Arc::new(settings),
     })

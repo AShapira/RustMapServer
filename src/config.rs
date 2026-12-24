@@ -13,6 +13,7 @@ pub struct Config {
     #[serde(default)]
     pub presentation: crate::presentation::Presentation,
     pub server: Server,
+    pub overview: Option<Overview>,
     #[serde(default)]
     pub cache: Cache,
     #[serde(default)]
@@ -24,6 +25,88 @@ pub struct Config {
     #[serde(default = "default_root")]
     pub charts_root: PathBuf,
 }
+#[derive(Clone, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Level {
+    pub layer: String,
+    pub min_scale: u32,
+}
+
+#[derive(Clone, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Overview {
+    pub coastline: PathBuf,
+    #[serde(default = "multiplier")]
+    pub scale_multiplier: f64,
+    #[serde(default = "attribution")]
+    pub attribution: String,
+    #[serde(default = "levels")]
+    pub levels: Vec<Level>,
+}
+
+fn multiplier() -> f64 {
+    4.
+}
+fn attribution() -> String {
+    "Overture Maps · © OpenStreetMap contributors (ODbL)".to_string()
+}
+
+fn levels() -> Vec<Level> {
+    [
+        ("world", 100_000_000),
+        ("coarse", 25_000_000),
+        ("medium", 5_000_000),
+        ("fine", 500_000),
+        ("detailed", 0),
+    ]
+    .into_iter()
+    .map(|(name, min_scale)| Level {
+        layer: format!("land_{name}"),
+        min_scale,
+    })
+    .collect()
+}
+
+impl Overview {
+    pub fn layer(&self, scale: f64) -> &str {
+        &self
+            .levels
+            .iter()
+            .find(|l| scale >= l.min_scale as f64)
+            .expect("validated scale ranges")
+            .layer
+    }
+
+    fn validate(&mut self, root: &Path) -> Result<(), String> {
+        if !self.scale_multiplier.is_finite() || self.scale_multiplier <= 0. {
+            return Err("overview.scale_multiplier must be finite and positive".into());
+        }
+        if self.levels.last().is_none_or(|l| l.min_scale != 0)
+            || self
+                .levels
+                .windows(2)
+                .any(|w| w[0].min_scale <= w[1].min_scale)
+            || self
+                .levels
+                .iter()
+                .any(|l| l.layer.trim().is_empty() || l.layer.chars().any(char::is_control))
+        {
+            return Err(
+                "overview.levels requires named layers with decreasing min_scale ending at zero"
+                    .into(),
+            );
+        }
+        self.coastline = root
+            .join(&self.coastline)
+            .canonicalize()
+            .map_err(|e| format!("overview.coastline: {e}"))?;
+        if !self.coastline.starts_with(root) || !self.coastline.is_file() {
+            return Err("overview.coastline requires a GeoPackage file under charts_root".into());
+        }
+        Ok(())
+    }
+}
+
 // Serde's default map visitor silently overwrites duplicate keys.
 pub(crate) fn unique_map<'de, D, V>(d: D) -> Result<BTreeMap<String, V>, D::Error>
 where
@@ -240,6 +323,9 @@ impl Config {
             );
         }
         if c.sources.is_empty() {
+            if c.overview.is_some() {
+                return Err("overview requires an S-57 source".into());
+            }
             if !c.s63_sample.enabled {
                 return Err("Configure at least one source or the test sample".into());
             }
@@ -252,6 +338,9 @@ impl Config {
             .map_err(|e| format!("charts_root: {e}"))?;
         if !c.charts_root.is_dir() {
             return Err("charts_root must be a directory".into());
+        }
+        if let Some(o) = &mut c.overview {
+            o.validate(&c.charts_root)?;
         }
         for (id, src) in &mut c.sources {
             if id.is_empty()
@@ -301,6 +390,28 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overview_scale_ranges_are_inclusive_and_ordered() {
+        let mut o: Overview = serde_yaml_ng::from_str("coastline: land.gpkg").unwrap();
+        assert_eq!(o.scale_multiplier, 4.);
+        assert_eq!(o.layer(100_000_000.), "land_world");
+        assert_eq!(o.layer(99_999_999.), "land_coarse");
+        assert_eq!(o.levels.len(), 5);
+        assert_eq!(o.layer(500_000.), "land_fine");
+        assert_eq!(o.layer(499_999.), "land_detailed");
+        assert_eq!(o.layer(0.), "land_detailed");
+        o.scale_multiplier = f64::NAN;
+        assert!(o
+            .validate(Path::new("."))
+            .unwrap_err()
+            .contains("multiplier"));
+        o.scale_multiplier = 2.;
+        o.levels.swap(2, 3);
+        assert!(o.validate(Path::new(".")).unwrap_err().contains("levels"));
+        o.levels.clear();
+        assert!(o.validate(Path::new(".")).unwrap_err().contains("levels"));
+    }
 
     #[test]
     fn warmup_resolves_only_unambiguous_source_ids() {

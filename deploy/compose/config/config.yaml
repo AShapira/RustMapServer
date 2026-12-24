@@ -1,3 +1,5 @@
+# Optional offline vector background on the read-only charts mount.
+# overview: {coastline: /charts/basemaps/world.gpkg, scale_multiplier: 4}
 presentation:
   # Standard Display unless defaults or a default_profile are supplied.
   profiles: {}

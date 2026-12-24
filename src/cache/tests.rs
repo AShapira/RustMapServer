@@ -202,6 +202,7 @@ fn review_record_is_independent_and_rebuilt_only_on_demand() {
             bbox: cat.cells()[0].bbox,
             scale: 1.,
             allow_disk,
+            overview: None,
             update_review,
         };
         let mut changes = None;

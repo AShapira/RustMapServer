@@ -1,4 +1,6 @@
 //! Raster chart portrayal. All symbols and fonts are bundled; requests only allocate RAM.
+mod basemap;
+pub use basemap::Basemap;
 mod catalogue;
 mod conditional;
 mod geometry;
@@ -653,6 +655,71 @@ mod tests {
             settings: Default::default(),
             background: None,
         }
+    }
+
+    #[test]
+    fn box_picks_use_scale_order_coverage_and_the_nearest_world() {
+        let view = map([179., 0., 181., 1.], Palette::Day);
+        let mut large = cell("COARSE", [179.5, 0.2, -179.5, 0.8], "LNDARE");
+        large.meta.scale = 100_000;
+        let mut a = cell("A", [-179.9, 0.4, -179.7, 0.6], "LNDARE").meta;
+        let b = cell("B", a.bbox, "LNDARE").meta;
+        a.usage = 1;
+        // This box is within one pixel, but the click is inside three other boxes.
+        let neighbor = cell("NEAR", [-179.84, 0.4, -179.7, 0.6], "LNDARE");
+        let cells = [neighbor.meta, large.meta, b, a];
+        let mut pick = identify::Pick::new(&view, 115, 50, 18, 1).unwrap();
+        let ids = |p: &identify::Pick<'_>| {
+            p.cell_boxes(&cells, 4.)
+                .into_iter()
+                .map(|b| b.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&pick), ["A", "B", "COARSE"]);
+        assert_eq!(
+            ids(&identify::Pick::new(&view, 49, 50, 18, 1).unwrap()),
+            ["COARSE"]
+        );
+        assert!(ids(&identify::Pick::new(&view, 45, 50, 18, 1).unwrap()).is_empty());
+        assert!(pick.cell_boxes(&cells, 500.).is_empty());
+
+        // An empty part of a chart still covers boxes underneath. An exclusion does not.
+        let mut chart = cell("CHART", [179., 0., -179., 1.], "LNDARE");
+        chart.features.clear();
+        chart
+            .meta
+            .exclusions
+            .push(rectangle(-179.9, 0.4, -179.7, 0.6));
+        pick.visit("enc", &chart);
+        assert_eq!(ids(&pick), ["A", "B", "COARSE"]);
+        chart.meta.exclusions.clear();
+        pick.visit("enc", &chart);
+        assert!(pick.hits.is_empty());
+        assert!(ids(&pick).is_empty());
+    }
+
+    #[test]
+    fn overview_limits_all_usages_and_boxes_only_show_in_gaps() {
+        let view = map([0., 0., 2., 1.], Palette::Day);
+        let mut small = cell("SMALL", [0.5, 0.2, 1.5, 0.8], "LNDARE").meta;
+        for usage in [1, 2, 4, 6] {
+            small.usage = usage;
+            assert!(small.in_scale(40_000., Some(4.)));
+            assert!(!small.in_scale(40_001., Some(4.)));
+            assert_eq!(small.in_scale(40_001., None), usage == 1);
+            assert!(small.in_scale(40_001., Some(5.)));
+        }
+        let mut large = cell("LARGE", [0., 0., 2., 1.], "LNDARE");
+        large.meta.scale = 2_000_000;
+        large.meta.exclusions = vec![rectangle(1., 0., 2., 1.)];
+        let mut chart = Canvas::new(&view).unwrap();
+        chart.draw(&view, &large).unwrap();
+        let mut both = Canvas::new(&view).unwrap();
+        both.cell_boxes(&view, &[small], 4.);
+        both.draw(&view, &large).unwrap();
+        let row = |pixmap: &Pixmap| pixmap.pixels()[10000..10200].to_vec();
+        assert_eq!(row(&both.image)[..100], row(&chart.image)[..100]);
+        assert_ne!(row(&both.image)[100..], row(&chart.image)[100..]);
     }
 
     #[test]

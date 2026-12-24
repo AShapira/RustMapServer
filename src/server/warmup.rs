@@ -67,7 +67,10 @@ fn window(area: &Area, zoom: u32) -> [u32; 4] {
     [left, top, right, bottom]
 }
 
-async fn render(rt: Arc<Runtime>, query: String, tile: bool) -> Result<(), String> {
+async fn render(rt: Arc<Runtime>, mut query: String, tile: bool) -> Result<(), String> {
+    if rt.current().holdings.basemap.is_some() {
+        query.push_str("&ENC_OVERVIEW=true");
+    }
     let status = serve(rt, Some(query), HeaderMap::new(), tile)
         .await
         .status();

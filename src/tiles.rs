@@ -39,6 +39,7 @@ pub(crate) fn revision() -> &'static Key {
             include_bytes!("ogc.rs"),
             include_bytes!("chart.rs"),
             include_bytes!("render.rs"),
+            include_bytes!("render/basemap.rs"),
             include_bytes!("presentation.rs"),
             include_bytes!("render/visibility.rs"),
             include_bytes!("render/catalogue.rs"),

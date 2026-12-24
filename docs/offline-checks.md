@@ -1,5 +1,11 @@
 # Air-gapped deployment verification
 
+## 0.6.0 release candidate
+
+The Linux amd64 candidate passed the ten-layer archive check. Syft 1.58.0 and the native library inventory identified 191 components. Grype 0.124.0 with the 23 December 2026 database reported one Medium finding in both the image and its SBOM, CVE-2026-152923 in `sqlite-libs` 3.54.1-r1. The database listed no fixed version. Both scans had zero High or Critical findings and zero ignored matches. The [release assets](https://github.com/AShapira/RustMapServer/releases/tag/0.6.0) provide the separate CI reports for the published image.
+
+All 65 Rust tests passed with the external fixtures. The browser and basemap checks covered EPSG:3857 and EPSG:4326, conversion in both directions, polar clipping, date-line wrapping, chart box selection and cache invalidation. The deployment checks validated Helm rendering, Kubernetes schemas and 40 monitoring rules.
+
 ## Published image 0.5.0
 
 The [tag workflow](https://github.com/AShapira/RustMapServer/actions/runs/51268713953) published `ghcr.io/ashapira/rustmapserver:0.5.0` for Linux amd64 on 23 December 2026. The registry image ID matched the scanned software inventory and the revision matched [commit 0a3c80f](https://github.com/AShapira/RustMapServer/commit/0a3c80f983ca79ed13accce19b5b0195935aa6ef).

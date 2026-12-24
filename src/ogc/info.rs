@@ -1,6 +1,6 @@
 //! GetFeatureInfo KVP options and serializers shared by WMS and WMTS.
 use super::{escape, Error, Query, Result, Version};
-use crate::render::identify::Hit;
+use crate::render::identify::{CellBox, Hit};
 use serde_json::{json, Value};
 use std::fmt::Write;
 
@@ -115,7 +115,13 @@ fn markup(text: &str) -> String {
     escape(&text.chars().filter(|c|matches!(*c,'\n'|'\t'|'\r'|'\u{20}'..='\u{d7ff}'|'\u{e000}'..='\u{fffd}'|'\u{10000}'..='\u{10ffff}')).collect::<String>())
 }
 
-pub fn encode(format: &str, location: [f64; 2], hits: &[Hit], warnings: &[String]) -> Vec<u8> {
+pub fn encode(
+    format: &str,
+    location: [f64; 2],
+    hits: &[Hit],
+    warnings: &[String],
+    boxes: &[CellBox<'_>],
+) -> Vec<u8> {
     if format == "application/json" {
         let features: Vec<_> = hits
             .iter()
@@ -124,7 +130,11 @@ pub fn encode(format: &str, location: [f64; 2], hits: &[Hit], warnings: &[String
                 json!({"type":"Feature","geometry":geometry,"properties":h})
             })
             .collect();
-        return serde_json::to_vec(&json!({"type":"FeatureCollection","query":location,"warnings":warnings,"features":features})).unwrap();
+        let mut result = json!({"type":"FeatureCollection","query":location,"warnings":warnings,"features":features});
+        if !boxes.is_empty() {
+            result["cell_boxes"] = json!(boxes);
+        }
+        return serde_json::to_vec(&result).unwrap();
     }
     let html = format == "text/html";
     let gml = format == "application/vnd.ogc.gml";
