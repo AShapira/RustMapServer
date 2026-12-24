@@ -67,6 +67,21 @@ Only settings matching a [configured or built-in profile](presentation-api.md) a
 
 Allow memory for temporary GDAL data, two feature sets during the first uncached review and per-draw depth indexes alongside the configured retained-cell budget. Keep enough room in that budget for each reviewed cell and its overlay.
 
+## Verify cache correctness
+
+Run `cargo test --release --locked` on Linux to check disk quotas, eviction, corruption recovery, tile identity and concurrent requests sharing one metatile draw. The [full Rust suite](offline-checks.md#repeat-from-a-source-checkout) also checks decoded chart data after restart and WMS and WMTS recovery when all render workers are busy.
+
+For a comparison using a single server build, use the NOAA US5NY1AI edition 5 base and update 1. The [live test](../tests/live.py) copies the inputs to a temporary directory and creates a private 16 MiB disk cache. It checks the map during reload, then compares WMS and four concurrent WMTS requests against a RAM-only instance with tile sharing disabled. PNGs and `X-ENC-Presentation` reports must match on cold requests, warm reads and after restart. The test also checks that picks skip comparison, concurrent review draws share a single comparison and a restart reuses its result.
+
+```sh
+cargo build --release --locked
+systemd-run --user --scope --quiet -p MemorySwapMax=0 \
+  python3 tests/live.py --server target/release/enc-server \
+  --noaa /fixtures/ENC_ROOT/US5NY1AI --hardened --cached
+```
+
+The [configured HTTP test](offline-checks.md#http-and-browser-checks) switches between the base and updated chart with enough RAM for one version. Revisiting the first view must reuse the decoded cell on disk and return the same map. For latency and throughput measurements, use the [capacity test](operations.md#capacity-acceptance) with representative site data.
+
 ## Historical NOAA cache benchmark
 
 The original trial used the 14 November 2026 NOAA snapshot with 7,114 active cells. The table shows medians across five paired trials on RHEL 10 under WSL. The largest gains came from reusing previously cached data. First visits still require chart decoding, and the tile throughput figures reflect repeated loopback requests.

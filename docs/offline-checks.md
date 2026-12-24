@@ -138,7 +138,7 @@ cargo test --release --locked -- --include-ignored
 
 ### HTTP and browser checks
 
-The configured test starts its own server. The viewer test targets an existing site. Browser checks require Python Playwright and an installed Chromium. Omit `--browser` from the configured test to run only the HTTP checks.
+The configured test starts its own server and checks warm-up, eviction and reuse of decoded cells on disk. The viewer test targets an existing site. Browser checks require Python Playwright and an installed Chromium. Omit `--browser` from the configured test to run only the HTTP checks.
 
 ```sh
 python3 tools/sample.py /tmp/iho51.zip /fixtures/S-63_EN_Appendix_1_Test_Data_Set_v1.5.zip
@@ -148,7 +148,7 @@ python3 tests/viewer.py https://charts.intra.example:8443/
 
 ### Command-line regression
 
-The live test checks authorization, updates, restarts and axis order. On Linux, `--hardened` exercises filesystem restrictions inside a scope with swap disabled. The optional `--check-pixels` uses Pillow to check warning banners and compare adjacent tiles with WMS. Repeat with `--cached` to exercise disk caching.
+The live test checks authorization, updates, restarts and axis order. On Linux, `--hardened` exercises filesystem restrictions inside a scope with swap disabled. The optional `--check-pixels` uses Pillow to check warning banners and compare adjacent tiles with WMS. Repeat with `--cached` to [compare RAM-only rendering with disk caching](cache.md#verify-cache-correctness).
 
 ```sh
 systemd-run --user --scope --quiet -p MemorySwapMax=0 \

@@ -1031,6 +1031,45 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
+    #[ignore = "requires NOAA US5NY1AI via ENC_S57_TEST_ROOT"]
+    async fn busy_renderer_rejects_then_recovers() {
+        let mut opts = Options::parse_from(["enc-server", "--workers", "1", "--wmts"]);
+        opts.charts = Some(std::env::var_os("ENC_S57_TEST_ROOT").unwrap().into());
+        let storage = Arc::default();
+        let holdings = Holdings::load(&opts, Arc::clone(&storage)).unwrap();
+        let rt = build_runtime(
+            &opts,
+            Arc::new(holdings),
+            storage,
+            None,
+            "http://localhost/".into(),
+        )
+        .unwrap();
+        let views = [
+            (false, "service=WMS&version=1.1.1&request=GetMap&layers=enc&styles=day&srs=EPSG:4326&bbox=-73.65,40.50,-73.575,40.575&width=768&height=640&format=image/png"),
+            (true, "service=WMTS&version=1.0.0&request=GetTile&layer=enc&style=day&tilematrixset=WebMercatorQuad&tilematrix=16&tilerow=24674&tilecol=19370&format=image/png"),
+        ];
+        for (tile, query) in views {
+            let request = || serve(rt.clone(), Some(query.into()), HeaderMap::new(), tile);
+            let pixels = |response: Response| async move {
+                assert_eq!(response.status(), 200);
+                assert_eq!(response.headers()["content-type"], "image/png");
+                axum::body::to_bytes(response.into_body(), 4 << 20)
+                    .await
+                    .unwrap()
+            };
+            let expected = pixels(request().await).await;
+            // Occupy the only worker without relying on request timing or CPU speed.
+            let worker = rt.workers.acquire().await.unwrap();
+            let busy = request().await;
+            assert_eq!(busy.status(), 503);
+            assert_eq!(busy.headers()["retry-after"], "2");
+            drop(worker);
+            assert_eq!(pixels(request().await).await, expected);
+        }
+    }
+
+    #[tokio::test]
     async fn probes_request_metadata_and_scrape_isolation() {
         // No chart files needed for routing, shutdown and instrumentation checks.
         let mut opts = Options::parse_from(["enc-server"]);

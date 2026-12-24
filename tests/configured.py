@@ -161,6 +161,8 @@ def serve(binary, root, text, asset):
 
 def check_operations(binary, config, root, asset):
     path = root / "ops.yaml"
+    # Fit either US5NY1AI version in RAM, but force eviction when switching layers.
+    config = config.replace("  disk_mib: 16", "  disk_mib: 16\n  memory_mib: 5")
     path.write_text(config.replace("  wmts: true", """  wmts: true
   delivery: regression
   metrics_listen: 127.0.0.1:0
@@ -205,7 +207,7 @@ warmup:
                 view = dict(SERVICE="WMS", VERSION="1.1.1", REQUEST="GetMap", LAYERS="updated",
                             STYLES="day", SRS="EPSG:4326", BBOX="-73.596,40.57,-73.594,40.572",
                             WIDTH=256, HEIGHT=256, FORMAT="image/png")
-                png(fetch(base, "wms", view), (256, 256))
+                warmed_map = png(fetch(base, "wms", view), (256, 256))
                 for zoom in (16, 17):
                     png(fetch(base, "wmts", dict(tile(-73.5947141, 40.5710035, zoom), LAYER="updated")), (256, 256))
                 after = fetch(metrics, "metrics").decode()
@@ -214,6 +216,13 @@ warmup:
                     assert metric(after, name) == metric(stats, name) + delta
                 name = 'cache_events_total{event="ram_hits"}'
                 assert metric(after, name) > metric(stats, name)
+                png(fetch(base, "wms", dict(view, LAYERS="original")), (256, 256))
+                switched = fetch(metrics, "metrics").decode()
+                assert png(fetch(base, "wms", view), (256, 256)) == warmed_map
+                revisited = fetch(metrics, "metrics").decode()
+                for event, delta in (("evict_ram", 1), ("cell_hits", 1), ("decodes", 0)):
+                    name = f'cache_events_total{{event="{event}"}}'
+                    assert metric(revisited, name) == metric(switched, name) + delta, event
                 with urllib.request.urlopen(base + "/layers") as r:
                     assert r.headers["X-ENC-Revision"].startswith("regression-")
                     request_id = r.headers["X-Request-Id"]

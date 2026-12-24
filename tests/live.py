@@ -112,6 +112,24 @@ def png(body, dimensions):
     return hashlib.sha256(body).hexdigest()
 
 
+def public_views(base, token, chart):
+    """Compare a WMS view and the four quadrants of one public metatile."""
+    def view(service, params, dimensions):
+        headers = {}
+        body = fetch(base, service, params, token, headers_out=headers)
+        report = json.loads(headers["x-enc-presentation"])
+        expect(report["update"] == 1, f"stale {service} report: {report}")
+        return png(body, dimensions), report
+
+    wms = view("wms", chart, (768, 640))
+    t = tile(-73.5947141, 40.5710035, 16)
+    col, row = t["TILECOL"] // 2 * 2, t["TILEROW"] // 2 * 2
+    tiles = [dict(t, TILECOL=col + x, TILEROW=row + y) for y in range(2) for x in range(2)]
+    with ThreadPoolExecutor(4) as pool:
+        images = list(pool.map(lambda q: view("wmts", q, (256, 256)), tiles))
+    return wms, images
+
+
 def check_tile_join(base, t, token, chart):
     from PIL import Image
     world = 20037508.342789244
@@ -210,16 +228,25 @@ def run(options):
         shutil.copyfile(fixture / "US5NY1AI.000", inputs / "US5NY1AI.000")
         args = ["--charts", inputs]
         cache = root / "cache"
-        if options.cached:
-            cache.mkdir(mode=0o700)
-            args += ["--cache-dir", cache, "--cache-stats", "--cache-min-free-mib", "0"]
+        disk_mib = 16
 
         def saved():
             return {f.name: (f.stat().st_mtime_ns, f.stat().st_size) for f in cache.glob("*")}
 
         def stats():
             process.send_signal(signal.SIGUSR1)
-            return json.loads(wait_line("Cache stats ").split(" ", 2)[2])
+            result = json.loads(wait_line("Cache stats ").split(" ", 2)[2])
+            expect(result["PEAK_DISK"] <= disk_mib * 2**20, "disk quota exceeded")
+            return result
+
+        def check_warm_views():
+            before = stats()
+            expect(public_views(base, token, chart) == reference, "warm images or reports differ")
+            after = stats()
+            expect(after["TILE_HITS"] == before["TILE_HITS"] + 4, "missing disk tile hits")
+            expect(after["RAM_HITS"] > before["RAM_HITS"], "WMS missed the resident cell")
+            for key in ("DRAWS", "CELL_HITS", "DECODES", "WRITES"):
+                expect(before[key] == after[key], f"unexpected warm work: {key}")
 
         tokens = [secrets.token_urlsafe(32) for _ in range(3)]
         acl = root / "access.json"
@@ -234,6 +261,12 @@ def run(options):
         args += ["--access", acl]
         if options.iho:
             args += ["--s63-test", options.iho]
+        if options.cached:
+            cache.mkdir(mode=0o700)
+            args += ["--workers", "4"]
+            control = [*args, "--no-tile-sharing"]
+            args += ["--cache-dir", cache, "--cache-stats", "--cache-min-free-mib", "0",
+                     "--disk-cache-mib", str(disk_mib)]
 
         caps = dict(SERVICE="WMS", REQUEST="GetCapabilities", VERSION="1.3.0")
         chart = dict(SERVICE="WMS", REQUEST="GetMap", VERSION="1.1.1", LAYERS="enc",
@@ -317,17 +350,31 @@ def run(options):
             process.send_signal(signal.SIGHUP)
             wait_line("Reload failed")
             expect(base_pixels == png(wms(chart),(768,640)), "failed update changed live chart")
+            expect(pixels == png(fetch(base, "wmts", t, token), (256, 256)), "failed update changed tile")
+            if options.cached:
+                draws = stats()["DRAWS"]
             (inputs / "US5NY1AI.002").rename(inputs / "US5NY1AI.001")
             process.send_signal(signal.SIGHUP)
+            # A small delivery may finish loading before the request reaches the server.
+            with ThreadPoolExecutor(2) as pool:
+                pending_tile = pool.submit(fetch, base, "wmts", t, token)
+                during = png(wms(chart), (768, 640))
+                during_tile = png(pending_tile.result(), (256, 256))
             wait_line("Chart catalogue reloaded")
             check_feature_info(base, token, chart, axis, 1)
             updated = png(wms(chart),(768,640))
+            expect(during in (base_pixels, updated), "inconsistent map during reload")
             expect(updated != base_pixels, "the applied NOAA update had no visible effect in the reference viewport")
+            new_tile = fetch(base, "wmts", t, token)
+            expect(during_tile in (pixels, png(new_tile, (256, 256))), "inconsistent tile during reload")
             if options.cached:
-                draws = stats()["DRAWS"]
-                new_tile = fetch(base,"wmts",t,token)
                 expect(stats()["DRAWS"] == draws+1,"old generation used after update")
                 expect(fetch(base,"wmts",t,token)==new_tile,"replacement tile changed")
+                # Use this same executable and updated delivery as the uncached control.
+                with launch(options.server, control, options.hardened) as (other, _, _):
+                    reference = public_views(other, token, chart)
+                expect(public_views(base, token, chart) == reference, "cold images or reports differ")
+                check_warm_views()
                 expect(stats()["REVIEW_BUILDS"] == 0, "ordinary maps or picks compared update history")
             detail = dict(chart, ENC_DISPLAY="all", ENC_TEXT="all", ENC_SCAMIN="false", ENC_SAFETY_CONTOUR=4)
             ordinary = wms(detail)
@@ -356,6 +403,7 @@ def run(options):
                 expect(fetch(base,"wmts",t,token)==new_tile, "restart tile differs")
                 st=stats()
                 expect((st["INDEX_HITS"],st["CELL_HITS"],st["TILE_HITS"])==(1,1,1), "restart missed cache")
+                check_warm_views()
                 expect(stats()["REVIEW_HITS"] == 0, "ordinary requests loaded correction geometry")
             expect(fetch(base, "wms", review, token) == images[0], "restart changed correction overlay")
             if options.cached:
@@ -404,7 +452,7 @@ if __name__ == "__main__":
     parser.add_argument("--server", type=Path, required=True)
     parser.add_argument("--noaa", type=Path, required=True, help="Directory with US5NY1AI.000 and .001")
     parser.add_argument("--iho", type=Path, help="Original S-63 Appendix 1 v1.5 ZIP")
-    parser.add_argument("--cached", action="store_true", help="Exercise the dedicated S-57 disk cache")
+    parser.add_argument("--cached", action="store_true", help="Compare RAM-only rendering with cold, warm and reopened disk caches")
     parser.add_argument("--hardened", action="store_true", help="Require a zero-swap cgroup and restrict writes to the optional cache")
     parser.add_argument("--check-pixels", action="store_true", help="Use Pillow to check tile joins and warning pixels")
     run(parser.parse_args())

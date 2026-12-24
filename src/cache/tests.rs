@@ -230,18 +230,9 @@ fn review_record_is_independent_and_rebuilt_only_on_demand() {
     assert!(overlay.metadata().unwrap().len() > 48);
 }
 
-#[test]
-fn tile_quadrants_generations_and_errors_are_independent() {
-    use crate::{
-        ogc::Tile,
-        render::{Crs, Map, Palette},
-        server::PictureError,
-        tiles,
-    };
-    let root = Scratch::new();
-    let store = root.open(1 << 20);
-    let groups = tiles::Groups::default();
-    let map = Map {
+fn tile_map() -> crate::render::Map {
+    use crate::render::{Crs, Map, Palette};
+    Map {
         bbox: [-180., -85., 180., 85.],
         crs: Crs::Mercator,
         palette: Palette::Day,
@@ -249,7 +240,56 @@ fn tile_quadrants_generations_and_errors_are_independent() {
         height: 256,
         settings: Default::default(),
         background: None,
+    }
+}
+
+#[test]
+fn concurrent_quadrants_share_one_draw() {
+    use crate::{ogc::Tile, render::Report, tiles};
+    use std::time::{Duration, Instant};
+
+    let map = tile_map();
+    let groups = tiles::Groups::default();
+    let draws = AtomicUsize::new(0);
+    let joined = JOINED.load(Relaxed);
+    let render = |tile: Tile| {
+        let result = tiles::render(&[1; 32], &tile, &map, Some(&groups), None, |m| {
+            assert_eq!(draws.fetch_add(1, Relaxed), 0, "duplicate draw");
+            // Hold the draw until the three other requests have joined.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while JOINED.load(Relaxed) < joined + 3 {
+                assert!(Instant::now() < deadline, "quadrants did not join");
+                std::thread::yield_now();
+            }
+            Ok((
+                tiny_skia::Pixmap::new(m.width, m.height).unwrap(),
+                Report::default(),
+            ))
+        });
+        assert!(result.is_ok());
     };
+    std::thread::scope(|scope| {
+        for row in 2..4 {
+            for col in 2..4 {
+                scope.spawn(move || render(Tile { row, col, zoom: 3 }));
+            }
+        }
+    });
+    assert_eq!(draws.into_inner(), 1);
+}
+
+#[test]
+fn tile_quadrants_generations_and_errors_are_independent() {
+    use crate::{
+        ogc::Tile,
+        render::{Map, Palette},
+        server::PictureError,
+        tiles,
+    };
+    let root = Scratch::new();
+    let store = root.open(1 << 20);
+    let groups = tiles::Groups::default();
+    let map = tile_map();
     let tile = Tile {
         row: 2,
         col: 2,
