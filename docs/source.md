@@ -54,11 +54,13 @@ python3 tests/deployment.py
 
 ## Rebuild the style archive
 
-The pinned OpenCPN inputs, file hashes and license are in `portrayal/upstream`. The generator uses Python and Pillow. For 0.1.0 the original bytes were reproduced using Python 3.14.10 and Pillow 13.0.0. PNG compression may differ across builds of the image libraries.
+The pinned OpenCPN inputs, file hashes and license are in `portrayal/upstream`. The generator writes 282 PNGs to `target/portrayal/style-library.zip`. Each palette (day, dusk and night) has 59 line graphics, 30 area patterns and 5 vector-only symbols. The Rust renderer reads bitmap symbols and lookup rules directly from the upstream atlases and XML.
+
+Use Pillow 13.0.0 for the regression test. The test runs the generator twice in clean directories and requires identical ZIPs from the two runs. It checks the file names, counts, dimensions and decoded RGBA pixels against the bundled PNGs. Different compression libraries can encode identical pixels differently.
 
 ```sh
+python3 tests/style_library.py
 python3 tools/style_library.py
-cmp target/portrayal/style-library.zip portrayal/style-library.zip
 ```
 
-The compiler writes 2,877 resources for three palettes, including patterns, line styles and vector-only symbols. Its 218 source classes include presentation-library entries beyond the user-selectable S-57 classes. The Rust renderer reads the five source lookup tables from the pinned XML. To change styles, review the generator output and replace `portrayal/style-library.zip` before building. Application testing with external charts is described in the [offline checks](offline-checks.md).
+For an exact byte comparison, the checked-in archive used Python 3.14.10 and Pillow 13.0.0 with zlib-ng 2.3.3. After reviewing intentional changes, copy the generated ZIP to `portrayal/style-library.zip`, rerun the regression test and rebuild the server to embed it. The [offline checks](offline-checks.md) describe how to test with external charts.

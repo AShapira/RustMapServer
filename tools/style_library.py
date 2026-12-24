@@ -1,106 +1,101 @@
-"""Build the bundled ENC style library using only the pinned portrayal dictionaries."""
+"""Build the PNG archive embedded by the Rust chart renderer."""
+# GPL-2.0-or-later. This is a portrayal approximation for onshore use.
 import argparse
-import csv
-import hashlib
-import json
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
-from portrayal import Compiler, PORTRAYAL_FIELDS, ROOT
 
-VERSION = 1
-PREFIX = f'enc_v{VERSION}_'
-DIRECTORY = f'enc-library-v{VERSION}'
-RESOURCE = ROOT / 'target/portrayal'
+ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / 'portrayal/upstream'
 
 
-def dictionaries():
-    def rows(name):
-        with (UPSTREAM / name).open(encoding='utf-8-sig') as stream:
-            return [row for row in csv.DictReader(stream) if row['Code'].isdigit()]
-    types = {a['Acronym']: {'E':'Integer','I':'Integer','F':'Real'}.get(a['Attributetype'],'String')
-             for a in rows('s57attributes.csv')}
-    result = {}
-    for row in rows('s57objectclasses.csv'):
-        cls = row['Acronym']
-        if not cls or cls.startswith('M_'):
-            continue
-        fields = {name:types.get(name,'String') for column in ('Attribute_A','Attribute_B','Attribute_C')
-                  for name in row[column].split(';') if name}
-        fields.update(PRIM='Integer', OBJNAM='String', INFORM='String', NINFOM='String', NOBJNM='String')
-        if cls == 'SOUNDG':
-            fields['DEPTH'] = 'Real'
-        if cls == 'TOPMAR':
-            fields['_enc_floating'] = 'Integer'
-        fields.update(PORTRAYAL_FIELDS)
-        fields.update(_enc_shallow_depth='Real', _enc_safety_depth='Real', _enc_deep_depth='Real')
-        result['i_'+cls if cls.islower() else cls] = fields
-    return result
+class Compiler:
+    def __init__(self, upstream, out, palette):
+        from PIL import Image
+
+        xml = ET.parse(upstream / 'chartsymbols.xml').getroot()
+        table = {'day': 'DAY_BRIGHT', 'dusk': 'DUSK', 'night': 'NIGHT'}[palette]
+        colors = xml.find(f"color-tables/color-table[@name='{table}']")
+        self.colors = {
+            color.get('name'): tuple(int(color.get(channel)) for channel in 'rgb')
+            for color in colors.findall('color')
+        }
+        with Image.open(upstream / colors.find('graphics-file').get('name')) as atlas:
+            self.atlas = atlas.convert('RGBA')
+
+        self.lines = {s.findtext('name'): s for s in xml.find('line-styles')}
+        self.patterns = {s.findtext('name'): s for s in xml.find('patterns')}
+        self.symbols = {s.findtext('name'): s for s in xml.find('symbols')}
+        self.palette = palette
+        self.out = out / 'symbols'
+        self.out.mkdir(parents=True, exist_ok=True)
+        self.issues = set()
+
+    def vector_graphic(self, name, kind):
+        from PIL import Image
+        from hpgl import render
+
+        source = {'line': self.lines, 'pattern': self.patterns, 'symbol': self.symbols}[kind][name]
+        pattern = kind == 'pattern'
+        raster = source.find('bitmap')
+        try:
+            # Some vector patterns also have a bitmap in the atlas.
+            if raster is not None and not (pattern and source.findtext('definition') == 'V'):
+                location = raster.find('graphics-location')
+                x, y = int(location.get('x')), int(location.get('y'))
+                width, height = int(raster.get('width')), int(raster.get('height'))
+                bitmap = self.atlas.crop((x, y, x + width, y + height))
+            else:
+                bitmap = render(source, self.colors, pattern=pattern, scale=1 / 28 if pattern else .032)
+        except (ValueError, KeyError) as error:
+            self.issues.add(f'Unsupported {kind} {name}: {error}')
+            return
+
+        if pattern and source.findtext('filltype') == 'S':
+            # Stagger the second row by half a tile, wrapping at the edge.
+            width, height = bitmap.size
+            tile = Image.new('RGBA', (width, height * 2))
+            tile.alpha_composite(bitmap, (0, 0))
+            tile.alpha_composite(bitmap, (width // 2, height))
+            tile.alpha_composite(bitmap, (width // 2 - width, height))
+            bitmap = tile
+        bitmap.save(self.out / f'{self.palette}_{kind}_{name}.png')
+
+
+def render_palette(root, palette):
+    compiler = Compiler(UPSTREAM, root, palette)
+    for name in compiler.lines:
+        compiler.vector_graphic(name, 'line')
+    for name in compiler.patterns:
+        compiler.vector_graphic(name, 'pattern')
+    # Rust reads bitmap symbols directly from the upstream atlases.
+    for name, symbol in compiler.symbols.items():
+        if symbol.find('bitmap') is None:
+            compiler.vector_graphic(name, 'symbol')
+    if compiler.issues:
+        raise RuntimeError('\n'.join(sorted(compiler.issues)))
 
 
 def build(destination):
-    schemas = dictionaries()
-    manifest = {'schema_version':VERSION, 'palettes':{}, 'checksums':{}, 'limitations':{}}
-    with tempfile.TemporaryDirectory() as tmp:
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination) as tmp:
         root = Path(tmp)
-        used = set()
-        for palette in ('day','dusk','night'):
-            compiler = Compiler(UPSTREAM,root,palette)
-            # Runtime lookup includes Paper, Symbolized and M_QUAL, independently
-            # of which instructions the static style exporter encounters.
-            for name in sorted(compiler.patterns):
-                compiler.vector_graphic(name, 'pattern')
-            for name in sorted(compiler.lines):
-                compiler.vector_graphic(name, 'line')
-            for name, symbol in sorted(compiler.symbols.items()):
-                if symbol.find('bitmap') is None:
-                    compiler.vector_graphic(name, 'symbol')
-            layers, stack = {}, []
-            for cls,fields in sorted(schemas.items()):
-                groups = compiler.compile(cls.removeprefix('i_'),fields)
-                if not groups:
-                    continue
-                used.add(cls)
-                name = PREFIX+palette+'_'+cls.replace('$','cart_')
-                combined = []
-                for priority,rules in sorted(groups.items()):
-                    style = f'{name}_{priority}'
-                    compiler.write_style(style,rules)
-                    stack.append({'class':cls,'priority':priority,'style':style})
-                    combined.extend(rules)
-                compiler.write_style(name,combined)
-                layers[cls] = name
-            manifest['palettes'][palette] = {'layers':layers,'stack':sorted(stack,key=lambda e:(e['priority'],e['class']))}
-            manifest['limitations'][palette] = sorted(compiler.issues)
-        schema = ''.join(f'{cls}\t{name}\t{kind}\n' for cls in sorted(used)
-                         for name,kind in sorted(schemas[cls].items()))
-        destination.mkdir(parents=True,exist_ok=True)
-        (destination/'portrayal-schema.tsv').write_text(schema)
-        path = destination/'style-library.zip'
-        with zipfile.ZipFile(path.with_suffix('.tmp'),'w') as archive:
-            def put(name,data):
-                info = zipfile.ZipInfo(name)
-                info.compress_type = zipfile.ZIP_DEFLATED
-                archive.writestr(info,data)
-            for p in sorted(root.rglob('*')):
-                if p.is_dir():
-                    continue
-                name = p.relative_to(root).as_posix()
-                data = p.read_bytes()
-                if name.startswith('symbols/'):
-                    name = DIRECTORY+'/'+name
-                else:
-                    data = data.replace(b'xlink:href="symbols/',f'xlink:href="{DIRECTORY}/symbols/'.encode())
-                manifest['checksums'][name] = hashlib.sha256(data).hexdigest()
-                put(name,data)
-            manifest['revision'] = hashlib.sha256(schema.encode()+json.dumps(manifest,sort_keys=True).encode()).hexdigest()
-            put(DIRECTORY+'/manifest.json',json.dumps(manifest,sort_keys=True,separators=(',',':')).encode())
-        path.with_suffix('.tmp').replace(path)
-        print(f'{len(used)} classes, {len(manifest["checksums"])} resources, {manifest["revision"]}')
+        for palette in ('day', 'dusk', 'night'):
+            render_palette(root, palette)
+
+        images = sorted((root / 'symbols').glob('*.png'))
+        path = root / 'style-library.zip'
+        with zipfile.ZipFile(path, 'w') as archive:
+            for image in images:
+                # ZipInfo uses a fixed timestamp for reproducible archives.
+                info = zipfile.ZipInfo(f'enc-library-v1/symbols/{image.name}')
+                archive.writestr(info, image.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+        path.replace(destination / path.name)
+        print(f'{len(images)} PNG files')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--out',type=Path,default=RESOURCE)
+    parser.add_argument('--out', type=Path, default=ROOT / 'target/portrayal')
     build(parser.parse_args().out)
