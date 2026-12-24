@@ -93,8 +93,6 @@ The Linux amd64 Podman archive decreased from about 303 MiB to 59 MiB. The 0.1.1
 
 All 36 Rust tests passed against the image toolchain with local NOAA and IHO exchanges. The configured HTTP suite passed, including warm restarts and cache limits. A separate client sharing the isolated network namespace of the read-only image verified readiness, capabilities, GetMap and GetTile with the S-63 sample disabled, missing and present. The missing mount produced a warning. The mounted sample exposed both expected cells. No chart data was included in the image.
 
-Run `python3 tests/image_http.py http://127.0.0.1:8080` from a client that can reach a running candidate with a writable cache and the US5NY1BH fixture. Add `--sample` when the optional IHO sample is enabled and mounted. This test does not require an in-image shell.
-
 ## 0.1.0 pre-release checks
 
 On RHEL 10 under WSL, a clean build reported `enc-server 0.1.0`. Formatting and Clippy passed. The chart-free suite passed 28 tests and skipped eight requiring external fixtures. All 36 passed with local exchanges and reference scenes. The HTTP tests exercised cached and in-memory operation, access control, reloads and pixel comparisons. Chromium tested WMS and WMTS, cell selection, object queries and both Norwegian test cells with external requests blocked.
@@ -136,6 +134,10 @@ ENC_REFERENCE_EXCHANGES=/fixtures/ENC_ROOT \
 cargo test --release --locked -- --include-ignored
 ```
 
+### Checks without charts
+
+Run `python3 tests/test_image_http.py` to check readiness retries, timeouts and unexpected HTTP errors. Run `python3 tests/style_library.py` with Pillow 13.0.0 to verify the [bundled graphics](source.md#rebuild-the-style-archive). CI runs both checks.
+
 ### HTTP and browser checks
 
 The configured test starts its own server and checks warm-up, eviction and reuse of decoded cells on disk. The viewer test targets an existing site. Browser checks require Python Playwright and an installed Chromium. Omit `--browser` from the configured test to run only the HTTP checks.
@@ -145,6 +147,8 @@ python3 tools/sample.py /tmp/iho51.zip /fixtures/S-63_EN_Appendix_1_Test_Data_Se
 python3 tests/configured.py --noaa /fixtures/ENC_ROOT --asset /tmp/iho51.zip --browser
 python3 tests/viewer.py https://charts.intra.example:8443/
 ```
+
+To probe a running image, use `python3 tests/image_http.py http://127.0.0.1:8080` with a writable cache and US5NY1BH in the `local` layer. Use `--layer` for a different source ID and `--sample` when the optional IHO sample is enabled and mounted. The probe waits up to 120 seconds for `/readyz`, retrying connection failures and HTTP 503 during cache warming. Use `--ready-timeout 300` for a longer startup window. Other HTTP errors fail immediately.
 
 ### Command-line regression
 

@@ -27,7 +27,7 @@ jobs:
       - name: Prepare build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgdal-dev pkg-config python3-yaml
+          sudo apt-get install -y --no-install-recommends libgdal-dev pkg-config python3-yaml python3-venv
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
           rustup override set 1.100.1
       - name: Check source without chart fixtures
@@ -35,6 +35,12 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked --release
+      - name: Check image readiness and bundled chart graphics
+        run: |
+          /usr/bin/python3 tests/test_image_http.py
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/styles"
+          "$RUNNER_TEMP/styles/bin/python" -m pip install --only-binary=:all: Pillow==13.0.0
+          "$RUNNER_TEMP/styles/bin/python" tests/style_library.py
       - name: Check deployment examples
         run: |
           sh tools/deployment-tools.sh "$RUNNER_TEMP/bin"

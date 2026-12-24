@@ -1,22 +1,39 @@
 """Probe a running image from outside it using the local NOAA US5NY1BH fixture."""
 import argparse
 import json
+import math
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+from urllib.request import urlopen
 
-from live import fetch, png, tile
+from live import expect, fetch, png, tile
 
 
-def probe(base, sample, layer="local"):
-    for _ in range(60):
+def wait_ready(base, timeout):
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("Readiness timeout must be a positive number of seconds")
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while (remaining := deadline - time.monotonic()) > 0:
         try:
-            if b"ready" in fetch(base, "healthz"):
-                break
-        except URLError:
-            pass
-        time.sleep(0.5)
-    else:
-        raise RuntimeError("readiness timeout")
+            with urlopen(base + "/readyz", timeout=min(5, remaining)) as response:
+                expect(response.status == 200 and response.read().strip() == b"ready",
+                       "Unexpected /readyz response")
+                expect("no-store" in response.headers.get("Cache-Control", ""), "missing no-store")
+                return
+        except HTTPError as error:
+            error.close()
+            if error.code != 503:
+                raise
+            last_error = error
+        except (URLError, TimeoutError, ConnectionError) as error:
+            last_error = error
+        time.sleep(max(0, min(0.5, deadline - time.monotonic())))
+    raise RuntimeError(f"Readiness timed out after {timeout:g}s: {last_error}")
+
+
+def probe(base, sample, layer="local", ready_timeout=120):
+    wait_ready(base, ready_timeout)
     directory = json.loads(fetch(base, "layers"))
     layers = {layer["id"] for layer in directory["layers"]}
     assert "enc" not in layers and layer in layers and ("enc_s63_test" in layers) == sample, directory
@@ -49,5 +66,7 @@ if __name__ == "__main__":
     parser.add_argument("url", nargs="?", default="http://127.0.0.1:8080")
     parser.add_argument("--sample", action="store_true")
     parser.add_argument("--layer", default="local")
+    parser.add_argument("--ready-timeout", type=float, default=120,
+                        help="Seconds to wait for startup and cache warming (default: 120)")
     args = parser.parse_args()
-    probe(args.url.rstrip("/"), args.sample, args.layer)
+    probe(args.url.rstrip("/"), args.sample, args.layer, args.ready_timeout)
