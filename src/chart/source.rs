@@ -42,7 +42,7 @@ fn bounded_read(reader: impl Read, size: u64, remaining: u64) -> Result<Vec<u8>,
     Ok(bytes)
 }
 
-type NumberedBuffers = Vec<(u32, Vec<u8>)>;
+pub(super) type NumberedBuffers = Vec<(u32, Vec<u8>)>;
 
 pub(super) fn read_parts(parts: &[(u32, Member)]) -> Result<(NumberedBuffers, [u8; 32]), String> {
     let mut digest = Sha256::new();

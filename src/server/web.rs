@@ -273,6 +273,7 @@ mod tests {
     #[test]
     fn centers_avoid_gaps_and_outlying_exclusions() {
         let mut m = CellMeta {
+            has_increment: false,
             classes: vec![],
             id: "TEST1234".into(),
             edition: 1,

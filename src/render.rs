@@ -307,6 +307,42 @@ impl Painter<'_> {
     }
 }
 
+/// For opaque pixels and binary coverage, masking followed by source-over
+/// reduces to copying covered pixels. Keep the full blend for partial alpha.
+fn composite_cell(output: &mut Pixmap, x: i32, y: i32, mut canvas: Pixmap, mask: &Mask) {
+    if !canvas.pixels().iter().all(|p| p.is_opaque())
+        || !mask.data().iter().all(|&a| a == 0 || a == 255)
+    {
+        canvas.apply_mask(mask);
+        output.draw_pixmap(
+            x,
+            y,
+            canvas.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+        return;
+    }
+
+    // cell_window has already clipped this rectangle to the output.
+    let width = canvas.width() as usize;
+    let stride = output.width() as usize;
+    let rows = output
+        .pixels_mut()
+        .chunks_exact_mut(stride)
+        .skip(y as usize);
+    let coverage = mask.data().chunks_exact(width);
+    for ((src, alpha), row) in canvas.pixels().chunks_exact(width).zip(coverage).zip(rows) {
+        let dst = &mut row[x as usize..][..width];
+        for ((d, s), &a) in dst.iter_mut().zip(src).zip(alpha) {
+            if a != 0 {
+                *d = *s;
+            }
+        }
+    }
+}
+
 fn render_cell(
     map: &Map,
     cell: &Cell,
@@ -394,6 +430,15 @@ fn render_cell(
         let mut topology = Topology::new(cell);
         let mut passes: [Vec<_>; 10] = Default::default();
         for f in &cell.features {
+            // Points own no edges, so they can be clipped before rule selection.
+            // Offscreen lights can still cast full sector lines into the view.
+            if let Geometry::Point([x, y, _]) = f.geometry {
+                if !(map.settings.full_sectors && f.class == "LIGHTS")
+                    && projection.point([x, y]).is_none()
+                {
+                    continue;
+                }
+            }
             let Some(visibility::Selection {
                 rule,
                 priority,
@@ -472,8 +517,8 @@ fn render_cell(
                 }
             }
         }
-        if map.settings.update_review {
-            for f in &cell.corrections {
+        if map.settings.update_review && cell.meta.has_increment {
+            for f in cell.corrections.get().ok_or("Missing correction overlay")? {
                 if let Some(shape) = projection.shape(&f.geometry) {
                     let deleted = f.attributes.get("change").is_some_and(|v| v == "deleted");
                     if let Some(path) = &shape.path {
@@ -488,15 +533,7 @@ fn render_cell(
             }
         }
         labels::place_labels(&mut painter.canvas, painter.labels);
-        painter.canvas.apply_mask(&mask);
-        output.draw_pixmap(
-            output_x,
-            output_y,
-            painter.canvas.as_ref(),
-            &PixmapPaint::default(),
-            Transform::identity(),
-            None,
-        );
+        composite_cell(output, output_x, output_y, painter.canvas, &mask);
     }
     Ok(())
 }
@@ -586,8 +623,9 @@ mod tests {
     fn cell(id: &str, bbox: [f64; 4], feature_class: &str) -> Cell {
         let boundary = rectangle(bbox[0], bbox[1], bbox[2], bbox[3]);
         Cell {
-            corrections: vec![],
+            corrections: Default::default(),
             meta: CellMeta {
+                has_increment: false,
                 classes: vec![],
                 id: id.into(),
                 edition: 1,
@@ -615,6 +653,55 @@ mod tests {
             settings: Default::default(),
             background: None,
         }
+    }
+
+    #[test]
+    fn cell_composite_matches_masked_source_over() {
+        // Exercise a nonzero window offset, holes, and both reasons to blend.
+        for (opacity, coverage) in [(255, 255), (137, 255), (255, 83), (137, 83)] {
+            let mut src = Pixmap::new(17, 5).unwrap();
+            src.fill(Color::from_rgba8(222, 81, 13, 255));
+            src.pixels_mut()[19] = ColorU8::from_rgba(40, 93, 113, opacity).premultiply();
+            let mut mask = Mask::new(src.width(), src.height()).unwrap();
+            for (i, a) in mask.data_mut().iter_mut().enumerate() {
+                *a = if i % 3 == 0 { 0 } else { 255 };
+            }
+            mask.data_mut()[19] = coverage;
+            let mut actual = Pixmap::new(23, 11).unwrap();
+            actual.fill(Color::from_rgba8(15, 39, 201, 167));
+            let mut expected = actual.clone();
+            composite_cell(&mut actual, 4, 3, src.clone(), &mask);
+            src.apply_mask(&mask);
+            expected.draw_pixmap(
+                4,
+                3,
+                src.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+            assert_eq!(actual.data(), expected.data());
+        }
+    }
+
+    #[test]
+    fn light_outside_the_symbol_gutter_still_draws_full_sectors() {
+        let mut view = map([0., 0., 0.1, 0.05], Palette::Day);
+        let mut chart = cell("LIGHT", [-0.1, 0., 0.1, 0.05], "LIGHTS");
+        // The light is 180 pixels west of the viewport. Its eastward leg crosses it.
+        chart.features[0] = Feature {
+            class: "LIGHTS".into(),
+            geometry: Geometry::Point([-0.09, 0.025, 0.]),
+            attributes: BTreeMap::from([
+                ("SECTR1".into(), "270".into()),
+                ("SECTR2".into(), "300".into()),
+                ("VALNMR".into(), "20".into()),
+            ]),
+        };
+        let cells = [Arc::new(chart)];
+        let ordinary = png(&view, &cells, &[]).unwrap();
+        Arc::make_mut(&mut view.settings).full_sectors = true;
+        assert_ne!(ordinary, png(&view, &cells, &[]).unwrap());
     }
 
     #[test]

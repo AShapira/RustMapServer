@@ -185,6 +185,52 @@ fn independent_fresh_and_reopened_public_cells() {
 }
 
 #[test]
+#[ignore = "requires NOAA US5NY1AI base and update"]
+fn review_record_is_independent_and_rebuilt_only_on_demand() {
+    use crate::chart::{Catalog, View};
+    let delivery = PathBuf::from(std::env::var_os("ENC_S57_TEST_ROOT").unwrap());
+    let root = Scratch::new();
+    let load = |allow_disk, update_review| {
+        let cfg = Config {
+            cache_dir: Some(root.0.clone()),
+            disk_cache_mib: 32,
+            ..Default::default()
+        };
+        let disk = Cache::open(&cfg, &[&delivery]).unwrap();
+        let cat = Catalog::load(&delivery, 256 << 20, disk).unwrap();
+        let view = View {
+            bbox: cat.cells()[0].bbox,
+            scale: 1.,
+            allow_disk,
+            update_review,
+        };
+        let mut changes = None;
+        cat.visit_with_cache(view, |cell| {
+            changes = cell.corrections.get().cloned();
+            Ok(())
+        })
+        .unwrap();
+        changes
+    };
+    assert!(load(true, false).is_none());
+    let ordinary = root.records();
+    let expected = load(false, true);
+    assert!(!expected.as_ref().unwrap().is_empty());
+    assert_eq!(root.records().len(), ordinary.len());
+    assert_eq!(load(true, true), expected);
+    let overlay = root
+        .records()
+        .into_iter()
+        .find(|p| !ordinary.contains(p))
+        .unwrap();
+    fs::write(&overlay, b"broken").unwrap();
+    assert!(load(true, false).is_none());
+    assert_eq!(fs::read(&overlay).unwrap(), b"broken");
+    assert_eq!(load(true, true), expected);
+    assert!(overlay.metadata().unwrap().len() > 48);
+}
+
+#[test]
 fn tile_quadrants_generations_and_errors_are_independent() {
     use crate::{
         ogc::Tile,

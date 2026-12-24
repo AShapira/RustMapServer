@@ -135,6 +135,8 @@ metrics!(
     IMPORTS,
     CELL_HITS,
     DECODES,
+    REVIEW_BUILDS,
+    REVIEW_HITS,
     RAM_HITS,
     RAM_MISSES,
     TILE_MISSES,

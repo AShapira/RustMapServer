@@ -162,17 +162,21 @@ impl Projection<'_> {
         parts
     }
 
+    pub(super) fn point(&self, p: [f64; 2]) -> Option<Pixel> {
+        let [x, y] = self.pixel(p);
+        let [w, s, e, n] = self.clip_rect();
+        if x < w || y < s || x > e || y > n {
+            return None;
+        }
+        Some([x as f32, y as f32])
+    }
+
     pub fn shape(&self, geometry: &Geometry) -> Option<Shape> {
         let polygon = matches!(geometry, Geometry::Polygon(_));
         let parts = match geometry {
             Geometry::Point([x, y, _]) => {
-                let [px, py] = self.pixel([*x, *y]);
-                let [w, s, e, n] = self.clip_rect();
-                if px < w || py < s || px > e || py > n {
-                    return None;
-                }
                 return Some(Shape {
-                    anchor: [px as f32, py as f32],
+                    anchor: self.point([*x, *y])?,
                     path: None,
                     parts: vec![],
                     polygon: false,

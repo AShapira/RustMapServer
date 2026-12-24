@@ -11,7 +11,7 @@ use source::{cell_id, collect, read_parts, Source};
 use rstar::{RTree, RTreeObject, AABB};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub type Polygon = Vec<Vec<[f64; 2]>>;
 
@@ -38,6 +38,8 @@ pub struct CellMeta {
     pub id: String,
     pub edition: u32,
     pub update: u32,
+    /// At least one applied update is newer than the (possibly reissued) base.
+    pub has_increment: bool,
     pub scale: u32,
     pub usage: u32,
     /// West, south, east, north in degrees. West > east denotes crossing 180°.
@@ -89,20 +91,42 @@ pub struct Cell {
     pub meta: CellMeta,
     pub features: Vec<Feature>,
     /// Review overlay only. Deleted objects never enter search or picking.
-    pub corrections: Vec<Feature>,
+    pub corrections: OnceLock<Vec<Feature>>,
+}
+
+fn ring_bytes(polygon: &Polygon) -> usize {
+    polygon.capacity() * size_of::<Vec<[f64; 2]>>()
+        + polygon
+            .iter()
+            .map(|ring| ring.capacity() * 16)
+            .sum::<usize>()
+}
+
+fn feature_bytes(features: &Vec<Feature>) -> usize {
+    features.capacity() * size_of::<Feature>()
+        + features
+            .iter()
+            .map(|feature| {
+                let geometry = match &feature.geometry {
+                    Geometry::Point(_) => 0,
+                    Geometry::Line(line) => line.capacity() * 16,
+                    Geometry::Polygon(polygon) => ring_bytes(polygon),
+                };
+                geometry
+                    + feature.class.capacity()
+                    + feature
+                        .attributes
+                        .iter()
+                        .map(|(k, v)| 128 + k.capacity() + v.capacity())
+                        .sum::<usize>()
+            })
+            .sum::<usize>()
 }
 
 impl Cell {
     /// Conservative charge for owned heap data, including room for B-tree nodes.
     /// Does not include GDAL scratch space while importing or the renderer.
     pub fn retained_bytes(&self) -> usize {
-        fn ring_bytes(polygon: &Polygon) -> usize {
-            polygon.capacity() * size_of::<Vec<[f64; 2]>>()
-                + polygon
-                    .iter()
-                    .map(|ring| ring.capacity() * 16)
-                    .sum::<usize>()
-        }
         let masks = [&self.meta.coverage, &self.meta.exclusions]
             .into_iter()
             .map(|polygons| {
@@ -114,27 +138,25 @@ impl Cell {
             + self.meta.id.capacity()
             + self.meta.classes.capacity() * size_of::<ObjectClass>()
             + masks
-            + (self.features.capacity() + self.corrections.capacity()) * size_of::<Feature>()
-            + self
-                .features
-                .iter()
-                .chain(&self.corrections)
-                .map(|feature| {
-                    let geometry = match &feature.geometry {
-                        Geometry::Point(_) => 0,
-                        Geometry::Line(line) => line.capacity() * 16,
-                        Geometry::Polygon(polygon) => ring_bytes(polygon),
-                    };
-                    geometry
-                        + feature.class.capacity()
-                        + feature
-                            .attributes
-                            .iter()
-                            .map(|(k, v)| 128 + k.capacity() + v.capacity())
-                            .sum::<usize>()
-                })
-                .sum::<usize>()
+            + feature_bytes(&self.features)
+            + self.corrections.get().map_or(0, feature_bytes)
     }
+
+    /// Protected exchanges live only for the request. Prepare review while the
+    /// authenticated transfer buffers are still available.
+    pub fn prepare_review(&mut self, parts: &mut [(u32, Vec<u8>)]) -> Result<(), String> {
+        if self.meta.has_increment {
+            self.corrections = OnceLock::from(decoder::review(self, parts)?);
+        }
+        Ok(())
+    }
+}
+
+pub struct View {
+    pub bbox: [f64; 4],
+    pub scale: f64,
+    pub allow_disk: bool,
+    pub update_review: bool,
 }
 
 #[derive(Clone)]
@@ -242,6 +264,21 @@ fn coverage_bounds(coverage: &[Polygon]) -> Option<[f64; 4]> {
 struct Cache {
     entries: VecDeque<(disk::Key, Arc<Cell>, usize)>,
     used: usize,
+}
+
+impl Cache {
+    fn make_room(&mut self, budget: usize, size: usize) -> Result<(), String> {
+        while budget - self.used < size {
+            let free = self
+                .entries
+                .iter()
+                .position(|(_, cell, _)| Arc::strong_count(cell) == 1)
+                .ok_or("Decoded-cell memory budget exhausted by active requests")?;
+            disk::count(&disk::EVICT_RAM);
+            self.used -= self.entries.remove(free).unwrap().2;
+        }
+        Ok(())
+    }
 }
 
 // All S-57 catalogs share one LRU and striped import locks.
@@ -414,18 +451,27 @@ impl Catalog {
         scale: f64,
         draw: impl FnMut(&Cell) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.visit_with_cache(true, bbox, scale, draw)
+        self.visit_with_cache(
+            View {
+                bbox,
+                scale,
+                allow_disk: true,
+                update_review: false,
+            },
+            draw,
+        )
     }
 
     pub fn visit_with_cache(
         &self,
-        allow_disk: bool,
-        bbox: [f64; 4],
-        scale: f64,
+        view: View,
         mut draw: impl FnMut(&Cell) -> Result<(), String>,
     ) -> Result<(), String> {
-        for i in self.select_indices(bbox, scale)? {
-            let cell = self.acquire(i, allow_disk)?;
+        for i in self.select_indices(view.bbox, view.scale)? {
+            let cell = self.acquire(i, view.allow_disk)?;
+            if view.update_review && cell.meta.has_increment {
+                self.ensure_review(i, &cell, view.allow_disk)?;
+            }
             draw(&cell)?;
         }
         Ok(())
@@ -453,14 +499,7 @@ impl Catalog {
         }
         drop(cache);
         disk::count(&disk::RAM_MISSES);
-        let source = &self.sources[i];
-        let (mut buffers, digest) = read_parts(&source.parts)?;
-        if digest != source.digest {
-            return Err(format!(
-                "Source changed for {}; reload the catalogue",
-                self.metadata[i].id
-            ));
-        }
+        let mut buffers = self.verified_parts(i)?;
         let store = if allow_disk {
             self.storage.store(Part::Cells)
         } else {
@@ -471,12 +510,12 @@ impl Catalog {
             .and_then(|s| s.get(Part::Cells, k))
             .and_then(|b| records::features(&b));
         let hit = cached.is_some();
-        let cell = Arc::new(if let Some((features, corrections)) = cached {
+        let cell = Arc::new(if let Some(features) = cached {
             disk::count(&disk::CELL_HITS);
             Cell {
                 meta: self.metadata[i].clone(),
                 features,
-                corrections,
+                corrections: OnceLock::new(),
             }
         } else {
             disk::count(&disk::DECODES);
@@ -490,29 +529,87 @@ impl Catalog {
             ));
         }
         if let Some(s) = store.filter(|_| !hit && size <= 128 << 20) {
-            s.put(
-                Part::Cells,
-                k,
-                &records::pack_features(&cell.features, &cell.corrections),
-            );
+            s.put(Part::Cells, k, &records::pack_features(&cell.features));
         }
         let mut cache = self
             .shared
             .cache
             .lock()
             .map_err(|_| "Chart cache lock failed")?;
-        while self.budget - cache.used < size {
-            let free = cache
-                .entries
-                .iter()
-                .position(|(_, cell, _)| Arc::strong_count(cell) == 1)
-                .ok_or("Decoded-cell memory budget exhausted by active requests")?;
-            disk::count(&disk::EVICT_RAM);
-            cache.used -= cache.entries.remove(free).unwrap().2;
-        }
+        cache.make_room(self.budget, size)?;
         cache.used += size;
         cache.entries.push_back((self.keys[i], cell.clone(), size));
         Ok(cell)
+    }
+
+    fn verified_parts(&self, i: usize) -> Result<source::NumberedBuffers, String> {
+        let source = &self.sources[i];
+        let (buffers, digest) = read_parts(&source.parts)?;
+        if digest != source.digest {
+            return Err(format!(
+                "Source changed for {}; reload the catalogue",
+                self.metadata[i].id
+            ));
+        }
+        Ok(buffers)
+    }
+
+    fn ensure_review(&self, i: usize, cell: &Arc<Cell>, allow_disk: bool) -> Result<(), String> {
+        if cell.corrections.get().is_some() {
+            return Ok(());
+        }
+        // The current cell is pinned by the caller. Serialize only the first
+        // comparison, outside the LRU lock. Failed loads remain retryable.
+        let key = disk::key(&[b"latest corrections", &self.keys[i]]);
+        let _loading = self.shared.loading[key[0] as usize % 32]
+            .lock()
+            .map_err(|_| "Review load interrupted")?;
+        if cell.corrections.get().is_some() {
+            return Ok(());
+        }
+        let store = if allow_disk {
+            self.storage.store(Part::Cells)
+        } else {
+            None
+        };
+        let cached = store
+            .and_then(|s| s.get(Part::Cells, &key))
+            .and_then(|bytes| records::features(&bytes));
+        let hit = cached.is_some();
+        let corrections = if let Some(features) = cached {
+            disk::count(&disk::REVIEW_HITS);
+            features
+        } else {
+            let mut parts = self.verified_parts(i)?;
+            disk::count(&disk::REVIEW_BUILDS);
+            decoder::review(cell, &mut parts)?
+        };
+        let size = feature_bytes(&corrections);
+        let mut cache = self
+            .shared
+            .cache
+            .lock()
+            .map_err(|_| "Chart cache lock failed")?;
+        cache.make_room(self.budget, size)?;
+        let entry = cache
+            .entries
+            .iter_mut()
+            .find(|(_, c, _)| Arc::ptr_eq(c, cell))
+            .ok_or("Missing pinned chart cell")?;
+        cell.corrections
+            .set(corrections)
+            .map_err(|_| "Duplicate review load")?;
+        entry.2 += size;
+        cache.used += size;
+        drop(cache);
+        if let Some(s) = store.filter(|_| !hit && size <= 128 << 20) {
+            s.put(
+                Part::Cells,
+                &key,
+                &records::pack_features(cell.corrections.get().unwrap()),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -573,10 +670,12 @@ mod tests {
         let full = decode_exchange("US5NY1AI", &mut parts).unwrap();
         assert_eq!((full.meta.edition, full.meta.update), (5, 1));
         assert_ne!(base.features.len(), full.features.len());
-        assert!(base.corrections.is_empty());
-        assert!(!full.corrections.is_empty());
-        assert!(full
-            .corrections
+        assert!(!base.meta.has_increment);
+        assert!(full.meta.has_increment);
+        assert!(full.corrections.get().is_none());
+        let changes = decoder::review(&full, &mut parts).unwrap();
+        assert!(!changes.is_empty());
+        assert!(changes
             .iter()
             .all(|f| f.attributes.len() == 1 && f.attributes.contains_key("change")));
         assert!(full.features.iter().any(
@@ -591,6 +690,15 @@ mod tests {
             })
         })
         .unwrap();
+        // The current chart fits exactly. A failed review must leave it usable.
+        let cell = cat.acquire(0, true).unwrap();
+        assert!(cat
+            .ensure_review(0, &cell, true)
+            .unwrap_err()
+            .contains("budget"));
+        assert!(cell.corrections.get().is_none());
+        assert!(Arc::ptr_eq(&cell, &cat.acquire(0, true).unwrap()));
+        assert_eq!(cat.cache_usage().0, cell.retained_bytes());
         assert_eq!(
             full.features.iter().filter(|f| f.class == "Edge").count(),
             138
@@ -609,6 +717,47 @@ mod tests {
             .contains("Source changed"));
         let too_small = Catalog::open(Path::new(&dir), 1).unwrap();
         assert!(too_small.visit(full.meta.bbox, 1.0, |_| Ok(())).is_err());
+    }
+
+    #[ignore = "requires the public US5NY1AI edition 5 NOAA exchange; see ENC_S57_TEST_ROOT"]
+    #[test]
+    fn review_is_retryable_shared_and_charged_once() {
+        let dir = std::env::var("ENC_S57_TEST_ROOT").unwrap();
+        let mut cat = Catalog::open(Path::new(&dir), 256 << 20).unwrap();
+        let cell = cat.acquire(0, true).unwrap();
+        let original = cat.cache_usage().0;
+        let view = || View {
+            bbox: cell.meta.bbox,
+            scale: 1.0,
+            allow_disk: true,
+            update_review: true,
+        };
+        // A deferred comparison must verify its inputs even on a current-cell RAM hit.
+        cat.sources[0].digest[0] ^= 1;
+        assert!(cat
+            .visit_with_cache(view(), |_| Ok(()))
+            .unwrap_err()
+            .contains("Source changed"));
+        assert!(cell.corrections.get().is_none());
+        assert_eq!(cat.cache_usage().0, original);
+        cat.sources[0].digest[0] ^= 1;
+
+        let barrier = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    cat.visit_with_cache(view(), |reviewed| {
+                        assert!(std::ptr::eq(reviewed, &*cell));
+                        assert!(!reviewed.corrections.get().unwrap().is_empty());
+                        Ok(())
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        assert!(cat.cache_usage().0 > original);
+        assert_eq!(cat.cache_usage().0, cell.retained_bytes());
     }
 
     /// Alter fixed-width DSID test fields in a private RAM copy only.
@@ -640,8 +789,12 @@ mod tests {
             b"US5NY1AI.000\x1f5\x1f0",
             b"US5NY1AI.000\x1f5\x1f1",
         );
+        let base = decode_exchange("US5NY1AI", &mut parts[..1]).unwrap();
+        assert!(!base.meta.has_increment);
         let reissue = decode_exchange("US5NY1AI", &mut parts).unwrap();
         assert_eq!(reissue.meta.update, 2);
+        assert!(reissue.meta.has_increment);
+        assert!(!decoder::review(&reissue, &mut parts).unwrap().is_empty());
         // Validly identified cancellation supersedes this cell.
         replace(&mut parts[1].1, b"US5NY1AI.002\x1f5", b"US5NY1AI.002\x1f0");
         assert!(decoder::read_exchange("US5NY1AI", &mut parts, false)

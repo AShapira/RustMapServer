@@ -1,5 +1,6 @@
 """Exercise the installed HTTP service with NOAA US5NY1AI and optional IHO originals."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
 import io
@@ -173,6 +174,9 @@ def check_feature_info(base, token, chart, axis, update):
     q["ENC_SHOW_GROUPS"] = "soundings"
     w = json.loads(get(q))
     expect(w["features"] == [h], "WMS and WMTS did not agree at identical pixels")
+    for query, expected in ((q, w), (t, r)):
+        expect(json.loads(get(dict(query, ENC_UPDATE_REVIEW="true")))["features"] == expected["features"],
+               "review overlay changed the pick results")
     a = dict(chart, REQUEST="GetFeatureInfo", QUERY_LAYERS="enc", INFO_FORMAT="application/json",
              X=384,Y=320,FEATURE_COUNT=10)
     b = dict(axis, REQUEST="GetFeatureInfo", QUERY_LAYERS="enc", INFO_FORMAT="application/json",
@@ -297,6 +301,7 @@ def run(options):
                 expect(b"LayerNotQueryable" in wms(private_q,400), "image-only grant disclosed attributes")
                 protected_image = wms(a)
                 view_a = png(protected_image,(768,640))
+                png(wms(dict(a, ENC_UPDATE_REVIEW="true")), (768,640))
                 if options.check_pixels:
                     check_warning(protected_image)
                     check_warning(wms({**a,"LAYERS":"enc_s63_test,enc","STYLES":"day,night"}))
@@ -323,6 +328,16 @@ def run(options):
                 new_tile = fetch(base,"wmts",t,token)
                 expect(stats()["DRAWS"] == draws+1,"old generation used after update")
                 expect(fetch(base,"wmts",t,token)==new_tile,"replacement tile changed")
+                expect(stats()["REVIEW_BUILDS"] == 0, "ordinary maps or picks compared update history")
+            detail = dict(chart, ENC_DISPLAY="all", ENC_TEXT="all", ENC_SCAMIN="false", ENC_SAFETY_CONTOUR=4)
+            ordinary = wms(detail)
+            review = dict(detail, ENC_UPDATE_REVIEW="true")
+            with ThreadPoolExecutor(2) as pool:
+                images = list(pool.map(wms, [review] * 4))
+            expect(len(set(images)) == 1 and images[0] != ordinary, "missing or inconsistent correction overlay")
+            expect(wms(detail) == ordinary, "review marks leaked into an ordinary map")
+            if options.cached:
+                expect(stats()["REVIEW_BUILDS"] == 1, "concurrent review repeated the comparison")
             # A broken ACL must never make the open layer anonymous or retain a protected grant.
             acl.write_text("{")
             process.send_signal(signal.SIGHUP)
@@ -341,6 +356,11 @@ def run(options):
                 expect(fetch(base,"wmts",t,token)==new_tile, "restart tile differs")
                 st=stats()
                 expect((st["INDEX_HITS"],st["CELL_HITS"],st["TILE_HITS"])==(1,1,1), "restart missed cache")
+                expect(stats()["REVIEW_HITS"] == 0, "ordinary requests loaded correction geometry")
+            expect(fetch(base, "wms", review, token) == images[0], "restart changed correction overlay")
+            if options.cached:
+                st = stats()
+                expect((st["REVIEW_HITS"], st["REVIEW_BUILDS"]) == (1, 0), "restart missed cached corrections")
             if options.iho:
                 files = saved()
                 expect(b"enc_s63_test" in fetch(base,"wmts",tcaps,tokens[1]), "licensed tiles missing")
@@ -353,6 +373,8 @@ def run(options):
                 fetch(base,"wmts",info,tokens[0],400)
                 protected_tile = fetch(base,"wmts",t,tokens[1])
                 png(protected_tile,(256,256))
+                review_tile = fetch(base, "wmts", dict(t, ENC_UPDATE_REVIEW="true"), tokens[1])
+                png(review_tile, (256, 256))
                 headers = {}
                 mosaic = fetch(base, "wmts", t, tokens[1], viewport=True, headers_out=headers)
                 png(mosaic, (256, 256))
@@ -368,6 +390,7 @@ def run(options):
                 if options.check_pixels:
                     from PIL import Image
                     check_warning(protected_tile)
+                    check_warning(review_tile)
                     with Image.open(io.BytesIO(mosaic)) as image:
                         expect(image.convert("RGB").getpixel((0,255)) != (255,225,100),
                                "warning still covers the bottom of the viewport tile")

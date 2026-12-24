@@ -28,7 +28,7 @@ Use a trusted private directory owned by the service account (mode 0700). One in
 | `--no-tile-sharing` | off | Disable sharing for overlapping public tile draws |
 | `--cache-stats` | off | Enable aggregate JSON counters on stderr via SIGUSR1 |
 
-With stats enabled, send `kill -USR1 PID` to the server process. Only use this signal with the option enabled. Counters are per process, including across reloads. `INDEX_HITS` counts reused chains, including cancellations. `IMPORTS` counts metadata reads via GDAL. `CELL_HITS`, `DECODES`, `RAM_HITS` and `EVICT_RAM` describe cell reuse. `JOINED` counts requests sharing a draw, `DRAWS` counts public WMTS renders and `TILE_HITS` counts disk PNG hits. Check `SKIPS`, `CORRUPT`, `WRITE_ERRORS`, `disk_bytes` and `PEAK_DISK` for storage pressure.
+With stats enabled, send `kill -USR1 PID` to the server process. Only use this signal with the option enabled. Counters are per process, including across reloads. `INDEX_HITS` counts reused chains, including cancellations. `IMPORTS` counts metadata reads via GDAL. `CELL_HITS`, `DECODES`, `RAM_HITS` and `EVICT_RAM` describe cell reuse. For public update review, `REVIEW_BUILDS` counts comparisons started and `REVIEW_HITS` counts correction overlays loaded from disk. Reusing a resident overlay increments neither counter. `JOINED` counts requests sharing a draw, `DRAWS` counts public WMTS renders and `TILE_HITS` counts disk PNG hits. Check `SKIPS`, `CORRUPT`, `WRITE_ERRORS`, `disk_bytes` and `PEAK_DISK` for storage pressure.
 
 ## Container deployment with CLI options
 
@@ -52,7 +52,8 @@ On SELinux hosts use storage already labeled for the container or arrange approp
 ## What happens during use
 
 - **Index.** The server still enumerates the delivery and reads each numbered member in order. Matching SHA-256 chain digests and import versions allow reuse of validated coverage, exclusions, scale, edition and update metadata or a cancellation. File handles and the spatial tree are rebuilt. An unchanged restart still costs source I/O.
-- **Cells.** On a RAM miss, verify the source against the live catalogue. Reuse ordered features, numerical coordinates including sounding depths, attributes, completed edges and the separate latest-correction overlay. Recalculate the RAM charge. A miss falls back to GDAL. WMS always draws a fresh viewport.
+- **Cells.** On a RAM miss, verify the source against the live catalogue. Reuse ordered features, numerical coordinates including sounding depths, attributes and completed edges. Recalculate the RAM charge. A miss falls back to GDAL. WMS always draws a fresh viewport.
+- **Update review.** Only a draw with `update_review` enabled needs correction geometry. The first such draw for an updated public cell loads a separate record from the cells cache or compares the current cell with the preceding state. The record is tied to the same chart, update chain and importer version. Concurrent draws share the result. The overlay counts toward the cell's RAM charge and leaves memory with it. A cached tile can be served without loading either record.
 - **Tiles.** Concurrent public requests can share one 640 × 640 draw for an aligned 2 × 2 tile group above zoom zero. Each requested 256 × 256 PNG has its own key. Only requested tiles are saved. Zoom zero uses one tile. In-flight work is bounded and shared across authorized callers only.
 - **Protected layers.** Pure S-63 and mixed requests bypass persistent caches. They retain seat checks, grants and warning banners. Shared import and rendering code never writes chart data. Every request checks authorization before lookup. Client and proxy response caching stays disabled.
 - **Updates.** Restart file-mode deployments to pick up new source paths. In CLI mode supply immutable versioned directories or ZIPs and send SIGHUP after switching deliveries. Changed cells get fresh keys. The complete catalogue fingerprint and portrayal revision invalidate tiles, including neighbors affected by labels or coverage changes. A late write remains tied to its original generation. Preserve the current source until outstanding requests finish. A bad update keeps the previous public catalogue. Existing access and S-63 suspension rules still apply.
@@ -64,7 +65,7 @@ The cache key includes the chart generation, renderer revision and assets, palet
 
 Only settings matching a [configured or built-in profile](presentation-api.md) are eligible for disk tiles. Arbitrary overrides still use the public decoded-cell cache and can share identical concurrent renders. This limits the number of persistent variations from user input. A new UTC day selects new keys for profiles that follow today. Older entries leave through normal eviction.
 
-Latest-correction review adds a previous-state comparison when decoding updated cells. Allow memory for temporary GDAL data, two feature sets during comparison and per-draw depth indexes alongside the configured retained-cell budget.
+Allow memory for temporary GDAL data, two feature sets during the first uncached review and per-draw depth indexes alongside the configured retained-cell budget. Keep enough room in that budget for each reviewed cell and its overlay.
 
 ## Historical NOAA cache benchmark
 

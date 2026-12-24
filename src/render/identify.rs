@@ -130,6 +130,14 @@ impl<'a> Pick<'a> {
         let scale = self.map.scale();
         let context = Context::new(cell, &self.map.settings, scale);
         for f in &cell.features {
+            // Reject distant points before matching portrayal rules. Keep the
+            // exact radial distance check below for points inside this square.
+            if let Geometry::Point([x, y, _]) = f.geometry {
+                let [px, py] = projection.pixel([x, y]);
+                if (p[0] - px).abs() > self.tolerance || (p[1] - py).abs() > self.tolerance {
+                    continue;
+                }
+            }
             let Some(super::visibility::Selection { priority, .. }) =
                 context.select(self.catalogue, f)
             else {
@@ -266,8 +274,9 @@ mod tests {
             attributes: BTreeMap::new(),
         };
         let mut cell = Cell {
-            corrections: vec![],
+            corrections: Default::default(),
             meta: CellMeta {
+                has_increment: false,
                 classes: vec![],
                 id: "AA123456".into(),
                 edition: 1,
@@ -304,5 +313,9 @@ mod tests {
         let mut miss = Pick::new(&map, 114, 100, 2, 1).unwrap();
         miss.visit("enc", &cell);
         assert!(miss.hits.is_empty());
+        // Inside the square prefilter but outside the circular pick radius.
+        let mut diagonal = Pick::new(&map, 113, 103, 4, 1).unwrap();
+        diagonal.visit("enc", &cell);
+        assert!(diagonal.hits.is_empty());
     }
 }

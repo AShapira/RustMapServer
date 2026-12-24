@@ -112,13 +112,13 @@ Survey quality patterns use `M_QUAL.CATZOC`. Positional quality uses available p
 
 ## Dates and correction review
 
-[The decoder](../src/chart/decoder.rs) reads the previous feature state immediately before registering the last pending numbered update in GDAL's in-memory exchange. It then decodes the normal current state. This extra comparison occurs during feature import, including a cold cache miss. Index-only scans skip it. Reissued bases with no pending numbered file have no review overlay.
+[The decoder](../src/chart/decoder.rs) validates the full update chain and records whether a numbered update follows the base. Ordinary draws, index scans, pixel inspection and feature queries skip historical comparison. When a draw requests review and no overlay is available, the decoder opens the same exchange through the penultimate state in GDAL memory. It verifies the edition and update number before comparing with the current features. A reissued base with no pending numbered file has no review overlay.
 
 Comparison groups complete multipart records by class and record ID. New, changed and removed records yield a separate list with geometry and a change marker. Changed records use their current geometry. Removed records use the previous geometry. Comparison can include geometry changes propagated from updated edges. No previous object attributes are exposed as feature data. The overlay is independent of current class visibility and constrained by the current cell mask. It is a visual review of the last increment. It cannot reconstruct older editions, compare arbitrary dates or display a cancelled cell.
 
 ## Cache isolation and deployment
 
-The renderer never stores mariner selections in a decoded cell. Public decoded cell records include correction geometry and its memory charge. Importing an updated cell can temporarily hold two decoded feature sets. The in-memory R-tree and painting allocations belong to a draw or inspection and are released with it.
+The renderer never stores mariner selections in a decoded cell. The [public cache](cache.md) stores correction geometry separately on disk and charges it to the resident cell once loaded. Failed comparisons can be retried. Protected exchanges prepare the overlay only for the requesting draw while the authenticated transfer files are in memory. Comparison can temporarily hold two decoded feature sets. The in-memory R-tree and painting allocations belong to a draw or inspection and are released with it.
 
 [The tile cache](../src/tiles.rs) keys a public draw by chart generation, renderer and asset revision, palette, serialized settings including effective date, zoom and aligned tile group. A quadrant adds row and column. Sorted sets, typed numbers and canonical zero give stable keys. Identical effective settings may share an in-flight draw. A public tile can enter disk storage only when its settings equal a resolved named profile. The stored payload pairs a compact report with the PNG so cache hits preserve contour notices.
 

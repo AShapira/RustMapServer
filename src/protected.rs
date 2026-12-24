@@ -245,6 +245,10 @@ impl IhoTestExchange {
     }
 
     pub fn decode(&self, id: &str) -> Result<Cell, String> {
+        self.decode_for_render(id, false)
+    }
+
+    pub fn decode_for_render(&self, id: &str, update_review: bool) -> Result<Cell, String> {
         let chart = self
             .charts
             .get(id)
@@ -257,9 +261,11 @@ impl IhoTestExchange {
             exchange::verify_header(&clear, delivery)?;
             files.0.push((delivery.number, std::mem::take(&mut *clear)));
         }
-        let result = decode_exchange(id, &mut files.0);
-        drop(files); // Immediately discard the transfer files on success or failure.
-        let cell = result?;
+        let mut cell = decode_exchange(id, &mut files.0)?;
+        if update_review {
+            cell.prepare_review(&mut files.0)?;
+        }
+        drop(files);
         let (latest, _) = chart
             .files
             .iter()

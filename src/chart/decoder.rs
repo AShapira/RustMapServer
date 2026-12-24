@@ -118,6 +118,36 @@ pub(super) fn read_exchange(
     parts: &mut [(u32, Vec<u8>)],
     features: bool,
 ) -> Result<Option<Cell>, String> {
+    with_exchange(id, parts, |ds, h, has_increment| {
+        read_cell(id, ds, h, has_increment, features)
+    })
+}
+
+/// Decode only the preceding state. The caller has already verified the complete
+/// exchange against the same source as the current features.
+pub(super) fn review(cell: &Cell, parts: &mut [(u32, Vec<u8>)]) -> Result<Vec<Feature>, String> {
+    let meta = &cell.meta;
+    let Some(((number, _), earlier)) = parts.split_last_mut() else {
+        return Err("Missing exchange for review".into());
+    };
+    if *number != meta.update {
+        return Err("Mismatched last update for review".into());
+    }
+    with_exchange(&meta.id, earlier, |ds, h, _| {
+        if h.edition != meta.edition || h.update + 1 != meta.update {
+            return Err("Incomplete update for review".into());
+        }
+        let before = read_features(ds)?;
+        Ok(changes(&before, &cell.features))
+    })?
+    .ok_or_else(|| "Cancelled cell before last update".into())
+}
+
+fn with_exchange<T>(
+    id: &str,
+    parts: &mut [(u32, Vec<u8>)],
+    read: impl FnOnce(&Dataset, Header, bool) -> Result<T, String>,
+) -> Result<Option<T>, String> {
     if !cell_id(id) || parts.first().map(|p| p.0) != Some(0) {
         return Err(format!("Missing or invalid base for {id}"));
     }
@@ -141,8 +171,6 @@ pub(super) fn read_exchange(
         return Ok(None);
     }
     let (mut expected, mut edition) = (base_header.update, base_header.edition);
-    let mut prior = None;
-    let last = updates.last().map(|p| p.0);
     for (number, bytes) in updates {
         let original_name = format!("{id}.{number:03}");
         // GDAL enumerates siblings from .001 even for reissued bases. Give
@@ -154,15 +182,6 @@ pub(super) fn read_exchange(
         } else {
             format!("included-{original_name}")
         };
-        // Only the preceding edition state is needed. Read it before registering
-        // the last update, while GDAL still sees just the earlier siblings.
-        if features && pending && Some(*number) == last {
-            let before = dataset(&base_path, true)?;
-            if header(&before)?.update != expected {
-                return Err("Incomplete update for review".into());
-            }
-            prior = Some(read_features(&before)?);
-        }
         let path = dir.join(virtual_name);
         let guard = gdal::vsi::create_mem_file_from_ref(&path, bytes)
             .map_err(|_| "Cannot register update in GDAL memory")?;
@@ -199,6 +218,20 @@ pub(super) fn read_exchange(
     if edition == 0 {
         return Ok(None);
     }
+    let value = read(&ds, h, expected > base_header.update)?;
+    if IMPORT_ERROR.with(|v| v.get()) {
+        return Err(format!("GDAL failed to read chart records in {id}"));
+    }
+    Ok(Some(value))
+}
+
+fn read_cell(
+    id: &str,
+    ds: &Dataset,
+    h: Header,
+    has_increment: bool,
+    features: bool,
+) -> Result<Cell, String> {
     if h.depth_unit != Some(1) {
         return Err(format!("Unsupported depth units in {id}"));
     }
@@ -206,7 +239,7 @@ pub(super) fn read_exchange(
         .scale
         .filter(|s| *s > 0)
         .ok_or_else(|| format!("Missing compilation scale in {id}"))?;
-    let (coverage, exclusions) = read_masks(&ds)?;
+    let (coverage, exclusions) = read_masks(ds)?;
     // GDAL lists the classes present in the updated exchange. Skip DSID,
     // topology primitives, meta objects and non-spatial collections.
     let mut classes: Vec<_> = ds
@@ -217,24 +250,18 @@ pub(super) fn read_exchange(
     classes.dedup();
     let bbox =
         coverage_bounds(&coverage).ok_or_else(|| format!("No positive coverage for {id}"))?;
-    let features = if features {
-        read_features(&ds)?
-    } else {
-        vec![]
-    };
-    if IMPORT_ERROR.with(|v| v.get()) {
-        return Err(format!("GDAL failed to read chart records in {id}"));
-    }
+    let features = if features { read_features(ds)? } else { vec![] };
     let usage = if id.as_bytes()[2].eq_ignore_ascii_case(&b'B') || h.usage == 10 {
         99
     } else {
         h.usage
     };
-    Ok(Some(Cell {
+    Ok(Cell {
         meta: CellMeta {
             id: id.to_string(),
-            edition,
-            update: expected,
+            edition: h.edition,
+            update: h.update,
+            has_increment,
             scale,
             usage,
             bbox,
@@ -242,11 +269,9 @@ pub(super) fn read_exchange(
             exclusions,
             classes,
         },
-        corrections: prior
-            .map(|before| changes(&before, &features))
-            .unwrap_or_default(),
+        corrections: Default::default(),
         features,
-    }))
+    })
 }
 
 fn read_masks(ds: &Dataset) -> Result<(Vec<Polygon>, Vec<Polygon>), String> {

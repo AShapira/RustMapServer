@@ -128,6 +128,9 @@ impl<'a> Topology<'a> {
         let mut edges = HashMap::new();
         let mut quality_nodes = HashMap::new();
         for f in &cell.features {
+            if !matches!(f.class.as_str(), "Edge" | "IsolatedNode" | "ConnectedNode") {
+                continue;
+            }
             let Some(id) = f.attributes.get("RCID").and_then(|n| n.parse().ok()) else {
                 continue;
             };

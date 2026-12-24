@@ -581,22 +581,18 @@ fn visit_layer(
     holdings: &Holdings,
     grant: &Grant,
     name: &str,
-    view: ([f64; 4], f64),
-    allow_disk: bool,
+    view: crate::chart::View,
     warnings: &mut Vec<String>,
     mut visit: impl FnMut(&crate::chart::Cell) -> Result<(), String>,
 ) -> Result<(), String> {
-    let (bbox, scale) = view;
     if name != ogc::TEST {
-        return holdings
-            .plain(name)?
-            .visit_with_cache(allow_disk, bbox, scale, visit);
+        return holdings.plain(name)?.visit_with_cache(view, visit);
     }
     let test = holdings.test.as_ref().ok_or("unavailable test exchange")?;
     let mut cells = Vec::new();
     for id in &grant.cells {
-        if test.bounds(id).is_some_and(|b| intersects(bbox, b)) {
-            cells.push(test.decode(id)?);
+        if test.bounds(id).is_some_and(|b| intersects(view.bbox, b)) {
+            cells.push(test.decode_for_render(id, view.update_review)?);
             for text in test.warnings(id) {
                 if !warnings.contains(&text) {
                     warnings.push(text);
@@ -658,8 +654,12 @@ fn identify(
             holdings,
             grant,
             name,
-            ([x, y, x, y], view.scale()),
-            allow_disk,
+            crate::chart::View {
+                bbox: [x, y, x, y],
+                scale: view.scale(),
+                allow_disk,
+                update_review: false,
+            },
             &mut warnings,
             |cell| {
                 pick.visit(name, cell);
@@ -692,8 +692,12 @@ fn picture(
             holdings,
             grant,
             name,
-            (bbox, map.scale()),
-            allow_disk,
+            crate::chart::View {
+                bbox,
+                scale: map.scale(),
+                allow_disk,
+                update_review: view.settings.update_review,
+            },
             warnings,
             |cell| canvas.draw(&view, cell),
         )?;

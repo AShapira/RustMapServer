@@ -68,10 +68,14 @@ fn active(f: &Feature, settings: &DisplaySettings) -> bool {
     !temporal(f) || settings.dated(&f.attributes)
 }
 
+const BLOCK_SIZE: usize = 32;
+
 struct Area<'a> {
     polygon: &'a Polygon,
     bounds: AABB<[f64; 2]>,
     depth: f64,
+    // Consecutive edge blocks, including the closing edge of each ring.
+    y_ranges: Vec<[f64; 2]>,
 }
 impl RTreeObject for Area<'_> {
     type Envelope = AABB<[f64; 2]>;
@@ -86,16 +90,24 @@ fn lon(x: f64, center: f64) -> f64 {
 impl Area<'_> {
     fn contains(&self, [x, y]: [f64; 2]) -> bool {
         let mut inside = false;
+        let mut ranges = self.y_ranges.iter();
         for ring in self.polygon {
             let Some(mut a) = ring.last() else { continue };
-            for b in ring {
-                if (a[1] > y) != (b[1] > y) {
-                    let ax = lon(a[0], x);
-                    if x < ax + (y - a[1]) * (lon(b[0], x) - ax) / (b[1] - a[1]) {
-                        inside = !inside
-                    }
+            for block in ring.chunks(BLOCK_SIZE) {
+                let &[lo, hi] = ranges.next().unwrap();
+                if y < lo || y >= hi {
+                    a = block.last().unwrap();
+                    continue;
                 }
-                a = b;
+                for b in block {
+                    if (a[1] > y) != (b[1] > y) {
+                        let ax = lon(a[0], x);
+                        if x < ax + (y - a[1]) * (lon(b[0], x) - ax) / (b[1] - a[1]) {
+                            inside = !inside
+                        }
+                    }
+                    a = b;
+                }
             }
         }
         inside
@@ -117,17 +129,26 @@ impl<'a> Context<'a> {
     pub fn new(cell: &'a Cell, settings: &'a DisplaySettings, scale: f64) -> Self {
         let contour = selected_contour(cell, settings);
         let center = cell.meta.bbox[0];
+        // Only areas that could affect the deep or optional shallow result matter.
+        let min_depth = if settings.shallow_dangers {
+            0.
+        } else {
+            contour.unwrap_or(settings.safety_contour)
+        };
         let areas = cell
             .features
             .iter()
             .filter_map(|f| {
-                if !matches!(f.class.as_str(), "DEPARE" | "DRGARE") || !active(f, settings) {
+                if !matches!(f.class.as_str(), "DEPARE" | "DRGARE") {
                     return None;
                 }
                 let Geometry::Polygon(polygon) = &f.geometry else {
                     return None;
                 };
                 let depth = number(f, "DRVAL1")?;
+                if depth < min_depth || !active(f, settings) {
+                    return None;
+                }
                 let points = polygon.first()?;
                 if points.is_empty() {
                     return None;
@@ -142,7 +163,24 @@ impl<'a> Context<'a> {
                     }
                 }
                 let bounds = AABB::from_corners(lo, hi);
+                let mut y_ranges = Vec::new();
+                for ring in polygon {
+                    let Some(mut prev) = ring.last() else {
+                        continue;
+                    };
+                    for block in ring.chunks(BLOCK_SIZE) {
+                        let mut min = prev[1];
+                        let mut max = min;
+                        for p in block {
+                            min = min.min(p[1]);
+                            max = max.max(p[1]);
+                        }
+                        y_ranges.push([min, max]);
+                        prev = block.last().unwrap();
+                    }
+                }
                 Some(Area {
+                    y_ranges,
                     polygon,
                     bounds,
                     depth,
@@ -244,11 +282,11 @@ impl<'a> Context<'a> {
         }
         let priority = if safe || danger || optional {
             8
-        } else if codes(f, "RESTRN", &[1, 2, 3, 4, 5, 6, 7, 8, 14])
-            && rule
-                .commands
-                .iter()
-                .any(|c| c.op == "CS" && c.args[0].starts_with("RESARE"))
+        } else if rule
+            .commands
+            .iter()
+            .any(|c| c.op == "CS" && c.args[0].starts_with("RESARE"))
+            && codes(f, "RESTRN", &[1, 2, 3, 4, 5, 6, 7, 8, 14])
         {
             6
         } else {
@@ -259,5 +297,65 @@ impl<'a> Context<'a> {
             priority,
             isolated: danger || optional,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chart::CellMeta;
+
+    #[test]
+    fn danger_depth_and_edge_blocks_preserve_holes_and_ring_closure() {
+        // The only edge to the right of the test points starts in one block and
+        // ends in the next. The left edge closes the ring implicitly.
+        let mut outer: Vec<_> = (0..BLOCK_SIZE).map(|x| [x as f64, 0.]).collect();
+        outer.extend([[31., 8.], [0., 8.]]);
+        let hole = vec![[3., 3.], [3., 5.], [5., 5.], [5., 3.]];
+        let mut cell = Cell {
+            meta: CellMeta {
+                has_increment: false,
+                id: "TEST".into(),
+                edition: 1,
+                update: 0,
+                scale: 10000,
+                usage: 4,
+                bbox: [0., 0., 31., 8.],
+                coverage: vec![],
+                exclusions: vec![],
+                classes: vec![],
+            },
+            features: vec![Feature {
+                class: "DEPARE".into(),
+                geometry: Geometry::Polygon(vec![outer, hole]),
+                attributes: [("DRVAL1".into(), "5".into())].into(),
+            }],
+            corrections: Default::default(),
+        };
+        for (limit, shallow, expected) in [
+            (5., false, (true, false)),
+            (6., false, (false, false)),
+            (6., true, (false, true)),
+        ] {
+            let settings = DisplaySettings {
+                safety_contour: limit,
+                shallow_dangers: shallow,
+                ..Default::default()
+            };
+            let ctx = Context::new(&cell, &settings, 10000.);
+            assert_eq!(ctx.at([2., 4.], limit), expected);
+            assert_eq!(ctx.at([2., 0.], limit), expected);
+            assert_eq!(ctx.at([4., 4.], limit), (false, false));
+            assert_eq!(ctx.at([2., 8.], limit), (false, false));
+        }
+        let settings = DisplaySettings {
+            shallow_dangers: true,
+            ..Default::default()
+        };
+        cell.features[0]
+            .attributes
+            .insert("DRVAL1".into(), "-1".into());
+        let ctx = Context::new(&cell, &settings, 10000.);
+        assert_eq!(ctx.at([2., 4.], settings.safety_contour), (false, false));
     }
 }
