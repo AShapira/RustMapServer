@@ -47,7 +47,7 @@ A rootless Podman Compose check used a separate cache volume, a local certificat
 
 ### Baseline before automatic warming
 
-Three Podman application containers shared the read-only 7,114-cell NOAA catalogue and had independent cache volumes. A local NGINX proxy used HTTPS and least connections. The client and containers shared one host. The client initialized 300 stateless sessions and scheduled 25 WMS and 25 WMTS users at five-second intervals. Each run below measured 600 views per mode over two minutes. Latencies cover completed views including retries. The [recorded reports](benchmarks/production-local-2026-12-22.json) include warm-up failures.
+Three Podman application containers shared the read-only 7,114-cell NOAA catalogue and had independent cache volumes. A local NGINX proxy used HTTPS and least connections. The client and containers shared one host. The client initialized 300 stateless sessions and scheduled 25 WMS and 25 WMTS users at five-second intervals. After warm-up, each run measured 600 views per mode over two minutes. Latencies cover completed views including retries.
 
 | Per-container decoded cache / memory limit | Initial disk state | Warm-up | WMS completed | WMS p95 | WMTS completed | WMTS p95 |
 |---|---|---|---|---|---|---|
@@ -75,7 +75,7 @@ On one fresh Podman container with the full NOAA catalogue, the automatic select
 
 For the load test, three fresh containers used the production settings and the [ten NOAA areas](../deploy/helm/rustmapserver/values-noaa-warmup.yaml) matching the baseline workload. Each requested 432 tiles before readiness. Warming took 23.3–23.5 s per container and total startup took 66.3–68.7 s. During warming a direct probe observed HTTP 200 for `/livez`, HTTP 503 for `/readyz`, `/healthz`, `/layers` and `/wms`, and a working private metrics listener.
 
-The same 300 sessions with 50 active users ran through HTTPS after all three replicas became ready. Use the baseline command with `--warmup 0 --seconds 45` for this check. In the first 45 seconds of load, WMS completed 225/225 views at 119 ms p95 and WMTS completed 225/225 at 11 ms p95. Neither mode needed retries. All 2,892 client tile requests hit disk. No replica reported decoded-cell evictions. The [recorded results](benchmarks/warmup-local-2026-12-22.json) separate the single automatic sample from this configured workload. The empty client warm-up section has no observations. Other areas and zooms may still be cold.
+The same 300 sessions with 50 active users ran through HTTPS after all three replicas became ready. Use the baseline command with `--warmup 0 --seconds 45` for this check. In the first 45 seconds of load, WMS completed 225/225 views at 119 ms p95 and WMTS completed 225/225 at 11 ms p95. Neither mode needed retries. All 2,892 client tile requests hit disk. No replica reported decoded-cell evictions. Other areas and zooms may still be cold.
 
 These local trials used development builds of the 0.3.0 candidate. The load generator, replica count and hardware were local. Rancher scheduling, HPA behavior, network policy enforcement, alert routing, Grafana import, real storage and the full 30-minute acceptance test still require site verification.
 
