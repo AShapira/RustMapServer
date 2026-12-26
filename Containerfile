@@ -15,11 +15,16 @@ RUN apk add --no-cache clang23 clang23-libclang
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && touch src/main.rs && cargo fetch --locked
 
+# Temporary runtime library until Alpine fixes CVE-2026-154739 and CVE-2026-154740.
+FROM toolchain AS sqlite
+COPY deploy/image/sqlite.sh /source/
+RUN sh sqlite.sh
+
 FROM docker.io/library/alpine@sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1 AS rootfs
 # Build a fresh APK root. Retain the APK database for auditing.
 RUN mkdir /runtime && apk --no-cache --root /runtime --initdb --no-scripts \
     --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
-    add alpine-release musl libstdc++ sqlite-libs zlib json-c tiff
+    add alpine-release musl libstdc++ zlib json-c tiff
 
 FROM rust AS build
 COPY --from=native /native /native
@@ -49,16 +54,18 @@ RUN grep -Fxq '#define LIBGEOTIFF_VERSION 1740' /source/geotiff.h \
 
 FROM scratch
 COPY --from=rootfs /runtime/ /
+COPY --from=sqlite /runtime/ /
 COPY --from=build /runtime/ /
 COPY --from=build /source/target/release/enc-server /usr/local/bin/enc-server
 COPY --from=build /source/dictionary.json /opt/rustmapserver/dictionary.json
 COPY --from=build /source/notices/ /usr/share/doc/enc-server/crates/
 COPY --from=build /source/geotiff.h /usr/share/doc/enc-server/native/
 COPY --from=build /native/licenses/ /usr/share/doc/enc-server/native/
+COPY viewer/manual/ /usr/share/doc/enc-server/manual/
 COPY deploy/image/config.yaml /config/config.yaml
 COPY LICENSE NOTICE.md DejaVu-LICENSE.txt deploy/image/IHO-TEST-NOTICE.txt /usr/share/doc/enc-server/
 COPY portrayal/upstream/COPYING portrayal/upstream/manifest.json /usr/share/doc/enc-server/portrayal/
-ARG VERSION=0.6.0
+ARG VERSION=0.7.0
 ARG REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/AShapira/RustMapServer" \
       org.opencontainers.image.url="https://github.com/AShapira/RustMapServer/releases/tag/${VERSION}" \

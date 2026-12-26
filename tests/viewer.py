@@ -184,6 +184,74 @@ def exercise_boxes(page, data):
     assert not page.inner_text("#msg")
 
 
+def exercise_basemap(page, base, data):
+    layer = data["layer"]
+    assert not data["cells"] and not layer["features"]
+    url = base + "viewer?" + urlencode({"layer": layer["id"]})
+    requests = []
+
+    def observe(req):
+        requests.append(req.url)
+
+    def ready():
+        page.wait_for_function("""document.querySelector('#meter').style.width==='0px'
+            && document.querySelector('#stats').innerText""")
+        assert not page.inner_text("#msg")
+
+    page.on("request", observe)
+    page.goto(url)
+    ready()
+    assert page.inner_text("h1") == layer["title"]
+    assert page.input_value("#region") == "world"
+    assert page.is_visible("#world") and page.is_visible("#manual")
+    assert page.get_attribute("#manual", "href") == "manual/#basemap"
+    assert page.is_hidden("#place") and page.is_hidden("#searchToggle")
+    assert page.inner_text("#catalogue") == "Basemap"
+    assert page.inner_text("#credit") == layer["overview"]["attribution"]
+    page.click("#chart")
+    page.keyboard.press("Enter")
+    assert page.is_hidden("#pick")
+    assert page.is_visible("#wmts") == data["wmts"]
+    if data["wmts"]:
+        assert "tiles" in page.inner_text("#stats")
+        page.click("#wms")
+        ready()
+    assert "1 image" in page.inner_text("#stats")
+    with page.expect_request(lambda r: "STYLES=night" in r.url):
+        page.select_option("#palette", "night")
+    ready()
+    if layer["overview"]["divisions"]:
+        page.get_by_role("button", name="Basemap settings").click()
+        assert page.is_hidden("#advancedSettings") and not page.locator("#enc-safety_contour").count()
+        assert page.locator("#settingsBody input").count() == 4
+        page.click("#enc-overview_cities")
+        with page.expect_request(lambda r: "ENC_OVERVIEW_CITIES=false" in r.url):
+            page.click("#applySettings")
+        ready()
+        page.reload()
+        ready()
+        page.click("#chartSettings")
+        assert not page.is_checked("#enc-overview_cities")
+        page.click("#restoreSettings")
+        ready()
+    else:
+        assert page.is_hidden("#chartSettings")
+    size = page.viewport_size
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(url + "&mode=wms&area=-2.38,49.42,9")
+    ready()
+    assert page.inner_text("#zoomLevel") == "Z9"
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.click("#world")
+    ready()
+    assert page.input_value("#region") == "world"
+    page.remove_listener("request", observe)
+    page.set_viewport_size(size)
+    assert not any("GetFeatureInfo" in req or "ENC_OVERVIEW=" in req or "ENC_DATE=" in req
+                   or "/features/" in req for req in requests)
+    print(layer["id"], "standalone basemap OK")
+
+
 def exercise(page, base):
     problems = []
     page.on("pageerror", lambda err: problems.append(str(err)))
@@ -199,10 +267,16 @@ def exercise(page, base):
     page.route("**/*", restrict)
     page.goto(base)
     page.wait_for_selector("#list a")
+    assert page.locator("#manual").get_attribute("href") == "manual/"
+    assert page.request.get(base + "manual/").ok
     site = page.request.get(base + "layers").json()
     ids = [layer["id"] for layer in site["layers"]]
     assert "enc" not in ids and "All charts" not in page.inner_text("#list")
     assert page.locator("#list a").count() == len(ids)
+    for layer in site["layers"]:
+        if layer["kind"] == "Basemap":
+            row = page.locator("#list .entry").filter(has=page.get_by_text(layer["id"], exact=True))
+            assert row.locator(".count").inner_text() == "—"
     assert page.locator("#services a").count() == 2 + site["wmts"] + site["features"]
     for link in page.locator("#services a").all():
         result = page.request.get(base + link.get_attribute("href"))
@@ -230,6 +304,9 @@ def exercise(page, base):
     assert page.is_visible("#home")
     for layer in ids:
         data = page.request.get(base + "cells/" + layer).json()
+        if data["layer"]["kind"] == "Basemap":
+            exercise_basemap(page, base, data)
+            continue
         cells = [c["id"] for c in data["cells"] if c["center"]]
         sample = layer == "enc_s63_test"
         if sample:
@@ -237,6 +314,7 @@ def exercise(page, base):
         assert cells, layer
         page.goto(base + "viewer?" + urlencode({"layer": layer}))
         page.wait_for_selector("#region option", state="attached")
+        assert page.is_visible("#manual") and page.locator("#manual").get_attribute("href") == "manual/#viewer"
         overview = data["layer"].get("overview")
         assert page.input_value("#region") == ("catalog" if overview else cells[0])
         assert page.locator("#wmts").is_visible() == site["wmts"]
@@ -247,6 +325,15 @@ def exercise(page, base):
         assert not page.inner_text("#msg")
         if overview and overview["divisions"]:
             exercise_divisions(page, site["wmts"])
+            area = "-2.38,49.42,9"
+            page.goto(base + "viewer?" + urlencode({"layer": layer, "area": area}))
+            page.wait_for_function("document.querySelector('#stats').innerText")
+            assert page.input_value("#region") == area and page.inner_text("#zoomLevel") == "Z9"
+            assert "49.4200° N" in page.inner_text("#coord") and "2.3800° W" in page.inner_text("#coord")
+            assert not page.inner_text("#msg")
+            # Existing chart box checks use the WMS view after exercising settings.
+            if site["wmts"]:
+                page.click("#wms")
         if overview:
             exercise_boxes(page, data)
         for cell in cells[:2]:

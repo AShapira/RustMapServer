@@ -21,7 +21,7 @@ The browser remembers applied settings for this viewer path and layer when local
 
 When the [offline basemap](basemap.md) includes Overture Divisions, open **Chart settings → Basemap**. Select **Land borders**, **Maritime borders**, **Country names** and **Cities** independently, then choose **Apply**. The browser remembers these choices separately from chart profiles. **Chart place names** controls labels inside the nautical chart.
 
-Solid lines show land borders, dashed lines show maritime borders and dots mark disputed boundaries. Capital cities have a ring marker. Zoom in for more city names or zoom out to see countries. The viewer leaves out names that would overlap. Chart coverage takes priority over the background.
+Solid lines show land borders. Blue dashes show shared maritime borders and, from zoom 5, outer territorial limits where available. Dots mark disputed boundaries. Capital cities have a ring marker. Zoom in for more city names or zoom out to see countries. The viewer leaves out names that would overlap. Chart coverage takes priority over the background.
 
 ## Understand the depth colours
 

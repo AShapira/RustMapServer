@@ -1,0 +1,173 @@
+/* The manual travels as a folder or a single HTML file. Use only local fonts. */
+:root {
+  --ink: #102c40;
+  --text: #294457;
+  --muted: #506878;
+  --link: #006760;
+  --mint: #99e8da;
+  --line: #d6e2e6;
+  --bar: 66px;
+  color: var(--text);
+  font: 16px/1.65 system-ui, sans-serif;
+  scroll-padding-top: calc(var(--bar) + 18px);
+}
+* {box-sizing: border-box}
+[hidden] {display: none !important}
+body, figure, h1, h2, h3, p, dl, dd {margin: 0}
+a {color: var(--link); text-underline-offset: .18em}
+a:hover {text-decoration-thickness: 2px}
+button, input {color: inherit; font: inherit}
+button {background: transparent; border: 0; cursor: pointer; border-radius: 7px}
+:focus-visible {outline: 3px solid #008e83; outline-offset: 3px}
+header :focus-visible {outline-color: var(--mint)}
+.skip {position: fixed; top: -80px; background: white; padding: 10px; z-index: 3}
+.skip:focus {top: 0}
+header {position: sticky; top: 0; background: #10293c; color: #fff; z-index: 2}
+.bar, .page {max-width: 1240px; padding: 0 40px; margin: auto}
+.bar, .brand, .bar button, #finder label {display: flex; align-items: center; gap: 10px}
+.bar {height: var(--bar); font-size: .9rem; font-weight: 600}
+.bar a {text-decoration: none; color: inherit}
+.brand {margin-right: auto; font-size: 1.1rem; letter-spacing: -.025em}
+.brand span {font-weight: 400; border-left: 1px solid #517082; padding-left: 12px; color: var(--mint)}
+.bar button, #directory {padding: 7px 13px}
+.bar button:hover, #directory:hover {background: #25465b}
+.bar #save {background: var(--mint); color: #0c303e}
+.bar #save:hover {background: #c2f8ed}
+#notice:not(:empty) {background: #fff0d0; color: #533a0d; padding: 10px 5%; text-align: center}
+.page {display: grid; grid-template-columns: 262px minmax(0, 790px); column-gap: clamp(36px, 6vw, 88px)}
+aside {
+  position: sticky;
+  top: var(--bar);
+  height: calc(100vh - var(--bar));
+  height: calc(100dvh - var(--bar));
+  align-self: start;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 20px 30px 0;
+  scrollbar-width: thin;
+  scrollbar-color: #c5d8de transparent;
+}
+#finder {background: white; position: sticky; top: 0; padding: 25px 3px 12px}
+#finder label {border: 1px solid #b4c8d2; padding: 7px 11px; border-radius: 7px; color: var(--muted)}
+#finder label:focus-within {border-color: #008e83; box-shadow: 0 0 0 2px #ccf2ed}
+input {width: 100%; min-width: 0; outline: none !important; border: 0; color: var(--ink); font-size: .91rem}
+#count:not(:empty) {margin: .8em .4em 0; font-size: .84rem}
+nav a, nav strong {display: block; border-radius: 6px; padding: 5px 12px; font-size: .91rem; line-height: 1.45; color: var(--text); text-decoration: none}
+nav strong, .eyebrow {color: var(--link); font-weight: 730; font-size: .73rem; text-transform: uppercase; letter-spacing: .105em}
+nav strong {margin-top: 13px; color: var(--muted)}
+nav a:hover {background: #f1f6f8}
+nav a[aria-current] {background: #d6f4ef; color: #005954; font-weight: 650}
+#results a {padding-block: 10px; overflow-wrap: anywhere}
+#results span {display: block; color: var(--muted); font-size: .84rem; margin-top: 3px}
+main {min-width: 0; padding: 48px 0 80px; overflow-wrap: anywhere}
+section {border-top: 1px solid var(--line); margin-top: 48px; padding-top: 38px}
+h1, h2, h3, b, strong, dt {color: var(--ink)}
+h1, h2, h3 {line-height: 1.17; text-wrap: balance; letter-spacing: -.03em}
+h1 {font-size: clamp(2.15rem, 3.7vw, 3.05rem); letter-spacing: -.045em}
+h2 {font-size: clamp(1.75rem, 3vw, 2.13rem)}
+h3 {font-size: 1.3rem; margin-top: 1.65em; line-height: 1.3}
+.eyebrow {margin: 0 0 9px}
+p, ul, ol, dl, figure, table, pre, .sample {margin: 1em 0}
+ul, ol {padding-left: 1.5em}
+li {margin: .54em 0; padding-left: .32em}
+li::marker {color: var(--link); font-weight: 650}
+.lead {font-size: 1.16rem; line-height: 1.55; color: var(--muted)}
+.tasks {display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 25px 0}
+.tasks a {position: relative; text-decoration: none; border: 1px solid #cbdce1; border-radius: 10px; padding: 15px 34px 15px 18px; background: #f7fafb}
+.tasks a::after {content: "→"; position: absolute; top: 12px; right: 15px; font-size: 1.25rem}
+.tasks a:hover {border-color: #68bdb2; background: #edfaf7}
+.tasks span, figcaption, .small {color: var(--muted); font-size: .9rem; line-height: 1.55}
+.tasks span {display: block; margin-top: 2px}
+.note {padding: 14px 19px; border-left: 4px solid #42b9aa; background: #eaf8f6; border-radius: 0 7px 7px 0; font-size: .95rem}
+.caution {background: #fff7e6; border-color: #df9d33; color: #684717}
+.caution b {color: inherit}
+figure {margin-block: 26px}
+img {display: block; height: auto; max-width: 100%; margin-inline: auto; border: 1px solid var(--line); border-radius: 8px}
+figcaption {margin-top: 9px}
+table {border-collapse: collapse; width: 100%; font-size: .94rem; line-height: 1.55; font-variant-numeric: tabular-nums}
+th, td {padding: 11px 13px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line)}
+th {background: #eaf2f5; font-weight: 650; color: var(--ink)}
+td:first-child {color: var(--ink); font-weight: 550; min-width: 7em}
+dt {font-weight: 650; margin-top: 1em}
+.key dt::before {content: ""; display: inline-block; width: 2.5em; margin-right: .7em; border-top: 2px solid #836452; vertical-align: middle}
+.key .sea::before {border-top: 2px dashed #4f87a9}
+.key .dispute::before {border-top: 3px dotted #82647e}
+.key .places::before {content: "◉  •"; border: 0; text-align: center}
+code, kbd {font: .9em/1.5 ui-monospace, "DejaVu Sans Mono", monospace}
+:not(pre) > code, kbd {background: #eef4f6; color: #174557; border-radius: 4px; padding: .09em .24em}
+kbd {border: 1px solid #c4d4dc}
+pre {white-space: pre-wrap; overflow-wrap: anywhere; background: #112e42; color: #e0faf6; border-radius: 9px; padding: 18px; line-height: 1.45; tab-size: 2; font-size: .94rem}
+.sample {background: #112e42; border-radius: 9px}
+.sample pre {margin: 0; padding-top: 5px}
+.sample button {display: block; margin-left: auto; color: var(--mint); font-size: .82rem; font-weight: 600; padding: 7px 15px}
+.sample button:hover {text-decoration: underline}
+.back {display: inline-block; font-weight: 600; margin-top: 18px}
+#printIndex {display: none}
+@media (min-width: 951px), print {
+  td:first-child {min-width: 10em}
+}
+@media (max-width: 950px) {
+  .bar, .page {padding-inline: 24px}
+  .page {grid-template-columns: 220px minmax(0, 1fr); column-gap: 30px}
+  .tasks a {padding: 12px}
+  .tasks a::after {display: none}
+}
+@media (min-width: 801px) {#menu {display: none}}
+@media (max-width: 800px) {
+  :root {--bar: 60px}
+  .bar {gap: 4px; padding-inline: 14px}
+  .bar button, #directory {padding: 7px 9px; font-size: .86rem}
+  .page {display: block; padding-inline: 20px}
+  aside {position: static; height: auto; border-right: 0; padding: 0}
+  .enhanced aside {position: fixed; display: none; top: var(--bar); bottom: 0; left: 0; right: 0; padding: 0 20px 30px; background: white; z-index: 1}
+  .enhanced.open aside {display: block}
+  body.open {overflow: hidden}
+  #menu {border: 1px solid #557585}
+  input {font-size: 16px}
+  main {padding-top: 30px}
+  section {margin-top: 36px; padding-top: 28px}
+  .brand {font-size: 1rem; gap: 7px}
+  .brand span, #directory {display: none}
+  th, td {padding: 8px}
+  td:first-child {min-width: 0}
+  table {font-size: .86rem}
+  pre {font-size: .85rem; padding: 13px}
+}
+@media (max-width: 570px) {
+  .tasks {grid-template-columns: 1fr; gap: 9px}
+  .tasks a::after {display: block}
+  .bar svg, #print {display: none}
+  .bar {padding-inline: 9px}
+  .brand {font-size: .91rem}
+  .bar button {padding: 6px 7px; font-size: .8rem}
+  .lead {font-size: 1.05rem}
+}
+@page {size: A4; margin: 16mm}
+@media print {
+  :root {font-size: 10.5pt; line-height: 1.45}
+  .page {display: block; padding: 0}
+  main {padding: 0}
+  header, aside, .skip, .back, .sample button {display: none !important}
+  main::before {content: "RustMapServer   /   Offline manual"; color: #006760; font-size: 14pt; font-weight: 700; display: block; margin-bottom: 1em}
+  #printIndex {display: block; column-count: 2; margin-top: 16pt; border-top: 1px solid var(--line); padding-top: 10pt}
+  #printIndex a, #printIndex strong {padding: 1pt 0; font-size: 10pt}
+  #printIndex strong {color: var(--link); font-size: 8pt; break-after: avoid; margin-top: 5pt}
+  #printIndex a:first-child {display: none}
+  #printIndex a[href="#services"] {break-before: avoid}
+  #printIndex strong:nth-of-type(4) {break-before: column}
+  h1 {font-size: 25pt}
+  h2 {font-size: 19pt}
+  h3 {font-size: 13pt}
+  h1, h2, h3, .eyebrow, dt, thead {break-after: avoid}
+  p, li {orphans: 3; widows: 3}
+  tr, figure, .tasks, .note, pre, #identify table, #features table {break-inside: avoid}
+  img {max-height: 126mm; width: auto; max-width: 100%}
+  section {border: 0; margin: 2em 0 0; padding: 0}
+  section:has(.eyebrow) {break-before: page; margin-top: 0}
+  .sample, pre {background: white; color: #102c40}
+  pre, .sample pre {border: 1px solid #a4b7c0; padding: 8pt; font-size: 9pt}
+  table {font-size: 9.5pt}
+  td, th {padding: 6pt}
+  a {color: inherit}
+}

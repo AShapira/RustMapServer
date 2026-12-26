@@ -1,6 +1,10 @@
 # Offline world basemap
 
-The optional basemap puts land, sea, major lakes and wide rivers behind every configured S-57 source. Build with `--with-divisions` to include country borders, country names and major cities in the same file. The viewer opens at **Catalog extent**. Use **World** for the entire Web Mercator map or select a cell to see its chart. Direct links such as `/viewer?layer=noaa&area=US5NY1AI` still open the selected chart.
+The optional basemap puts land, sea, major lakes and wide rivers behind every configured S-57 source. Build with `--with-divisions` to include country borders, country names and major cities in the same file.
+
+Choose **World basemap** in Available layers to browse the world without chart objects or cell outlines. The [standalone viewer](http://127.0.0.1:8080/viewer?layer=basemap) starts at World extent. **Basemap settings** controls borders and names when available. For chart data choose an S-57 source. Its viewer opens at **Catalog extent**. Use **World** for the entire Web Mercator map or select a cell to see its chart. Direct links such as `/viewer?layer=noaa&area=US5NY1AI` still open the selected chart.
+
+To open a particular stretch of water, use `area=longitude,latitude,zoom` with a basemap layer. For example, `/viewer?layer=noaa&area=-2.38,49.42,9` opens the Channel Islands at zoom 9. Coordinates are in degrees and zoom is an integer from 0 to 22.
 
 An outline shows a cell whose chart would be too small to read. A cell compiled at 1:50,000 draws through 1:200,000 with the default multiplier of 4. Zoom out further and only its bounding box remains. This applies to overview cells too. The renderer draws all boxes first, then charts from coarse to fine using their actual coverage and exclusions.
 
@@ -8,7 +12,7 @@ An outline shows a cell whose chart would be too small to read. A cell compiled 
 
 ## Build the file
 
-Use the original Overture release directory containing both `theme=base/type=land/` and `theme=base/type=water/` GeoParquet partitions. The command below also reads `theme=divisions/type=division/` and `theme=divisions/type=division_boundary/` from the same release. Omit `--with-divisions` for land and water alone. The preparation host needs Python 3.11 or later, a Shapely build with GEOS 3.12 or later, and a local work directory. The server needs only the finished GeoPackage. It never connects to Overture or object storage.
+Use the original Overture release directory containing both `theme=base/type=land/` and `theme=base/type=water/` GeoParquet partitions. The command below also reads `type=division/`, `type=division_boundary/` and `type=division_area/` under `theme=divisions/` from the same release. Omit `--with-divisions` for land and water alone. The preparation host needs Python 3.11 or later, a Shapely build with GEOS 3.12 or later, and a local work directory. The server needs only the finished GeoPackage. It never connects to Overture or object storage.
 
 ```sh
 python3 -m venv .venv-basemap
@@ -19,11 +23,23 @@ python3 -m venv .venv-basemap
   --output /staging/world.gpkg --with-divisions --workers 4
 ```
 
-The server and converter require `format_version: 1` in the GeoPackage's `basemap_metadata` table. Rebuild older packages from the original Overture release.
+The server and converter require `format_version: 1` in the GeoPackage's `basemap_metadata` table. Rebuild older packages, including those made with 0.6.0, from the original Overture release before upgrading the server.
+
+To add territorial limits or change the perspective on a version 1 package, reuse the land layers and rebuild all Divisions data from the matching release. This skips reading and processing the original land and water partitions. The builder checks the release identifier, CRS, water thresholds and selected level tolerances, and writes a new package with fresh spatial indexes.
+
+```sh
+.venv-basemap/bin/python tools/build_basemap.py \
+  --source /mnt/overture/release/2026-07-22.0 --with-divisions \
+  --reuse-land /staging/world.gpkg --output /staging/world-territorial.gpkg
+```
 
 ### Borders and names
 
-The builder selects country boundaries classified as land or maritime. Solid lines show land borders and blue dashes show maritime borders. Only the shared boundaries supplied by Overture appear. The builder does not extrapolate off-shore zones. Dotted lines indicate unresolved disputes of either kind.
+Solid lines show land borders. Blue dashes show shared maritime borders at every zoom. Outer territorial limits join them from zoom 5. WMS uses the equivalent zoom based on horizontal resolution. Dots indicate unresolved disputes of either kind. The **Maritime borders** switch controls both types of maritime line.
+
+The builder preserves shared borders from `division_boundary`. For each visible country or dependency it pairs the full territorial polygon (`is_territorial=true`, `is_land=false`) with its land-only counterpart by `division_id`. It extracts the exterior rings, removes shared lines, land, date-line cuts and duplicate edges, then generalizes the remaining limits at each selected level. It skips the world-spanning rectangular envelope for Antarctica. The border tables store only the resulting lines. An `outer_limit` value of 1 identifies an added segment and its `source_id` refers to the corresponding area. Each level's report includes `outer_limit_rows`.
+
+For example, Guernsey's territorial polygon supplies the missing arc west and north of the island. Jersey's shared borders already close its outline. These lines follow [Overture's approximate territorial extents](https://docs.overturemaps.org/guides/divisions/). The builder infers no offshore distances or exclusive economic zones. Use the overview for context only.
 
 By default, the builder keeps the general view of a dispute. To apply a country's perspective, add a two-letter code such as `--perspective CA` alongside `--with-divisions` when building from the original release. The builder checks the code against country and dependency records. It keeps records without a perspective restriction, includes `accepted_by` variants only for listed countries and excludes `disputed_by` variants for listed countries. An explicitly accepted variant uses the usual land or maritime line style. A code cannot resolve a dispute where Overture supplies no alternative. The local 2026-07-22.0 country boundaries had no country-specific alternatives. See the [Overture boundary schema](https://docs.overturemaps.org/schema/reference/divisions/division_boundary/).
 
@@ -84,11 +100,17 @@ overview:
   coastline: basemaps/world.gpkg
   scale_multiplier: 4
   attribution: "Overture Maps · © OpenStreetMap contributors (ODbL)"
+  standalone:
+    enabled: true
+    id: basemap
+    title: World basemap
 ```
 
 Only `coastline` is required. Use the appropriate [Overture attribution](https://docs.overturemaps.org/attribution/) for the release. The viewer includes additional Divisions credits in **Chart settings → Basemap**. Keep the file immutable while serving and restart with a new delivery when changing it. At startup the server checks the format, geometry types, row counts, spatial indexes and common CRS, then hashes the file for cache invalidation. No CRS setting is needed in YAML. Without `overview`, the original viewer startup, chart-only map and scale rules remain in place. The protected test layer stays separate.
 
-The viewer requests `ENC_OVERVIEW=true`. WMS and WMTS clients can append this parameter to GetMap, GetTile and the matching GetFeatureInfo request. This produces an opaque background even for a transparent map request. Use the same parameter when identifying features so the visible chart scale limit also applies to picking. The layer directory and `/cells/{id}` expose the attribution and multiplier. No basemap features are added to OGC API Features.
+The optional `standalone` section above shows the defaults. The layer ID must be distinct from every chart source ID, ignoring case. Set `overview.standalone.enabled: false` to keep the background behind S-57 charts and hide its independent entry. A [basemap-only installation](deployment.md#serve-only-the-world-map) needs no S-57 source. No conversion is needed for existing version 1 packages.
+
+Request the independent layer using WMS `LAYERS=basemap` or WMTS `LAYER=basemap`. It accepts the four overlay switches directly. The chart viewer requests `ENC_OVERVIEW=true`. WMS and WMTS chart clients can append this parameter to GetMap, GetTile and the matching GetFeatureInfo request. This produces an opaque background even for a transparent map request. Use the same parameter when identifying features so the visible chart scale limit also applies to picking. The layer directory and `/cells/{id}` expose the attribution and multiplier. No basemap features are added to OGC API Features.
 
 When `overview.divisions` is true, the renderer draws all four overlays by default underneath chart boxes and chart coverage. Use the [viewer controls](presentation.md#show-borders-and-names) or [four WMS and WMTS parameters](presentation-api.md#control-the-offline-basemap) to hide individual overlays. Turning all four off leaves the land, water and chart boxes visible. The tile cache distinguishes the selected combinations.
 
@@ -98,17 +120,17 @@ A single GeoPackage holds indexed MultiPolygon land tables. With Divisions, each
 
 | Table | Minimum scale denominator | Tolerance in degrees | Land with index | Borders with index |
 | --- | ---: | ---: | ---: | ---: |
-| land_world | 100,000,000 | 0.2 | 1.32 MiB | 0.20 MiB |
-| land_coarse | 25,000,000 | 0.05 | 4.62 MiB | 0.30 MiB |
-| land_medium | 5,000,000 | 0.01 | 33.89 MiB | 0.83 MiB |
-| land_fine | 500,000 | 0.001 | 365.77 MiB | 4.27 MiB |
-| land_detailed | 0 | 0.0002 | 1,084.02 MiB | 11.33 MiB |
+| land_world | 100,000,000 | 0.2 | 1.32 MiB | 0.41 MiB |
+| land_coarse | 25,000,000 | 0.05 | 4.62 MiB | 0.63 MiB |
+| land_medium | 5,000,000 | 0.01 | 33.91 MiB | 1.45 MiB |
+| land_fine | 500,000 | 0.001 | 365.79 MiB | 5.96 MiB |
+| land_detailed | 0 | 0.0002 | 1,084.05 MiB | 14.77 MiB |
 
 The first matching minimum wins. Mercator requests use nominal projected resolution divided by 0.28 mm so all tiles at one zoom use the same shoreline. Geographic requests use ground scale at the view centre. Chart visibility always uses ground scale. The builder simplifies shared land and water edges together and fixes partition boundaries. It subdivides dense geometry for selective R-tree queries. The two widest levels merge 2° partitions into 20° blocks and simplify again at half tolerance to reduce per-feature overhead. Tolerances are simplification parameters, not guaranteed positional accuracy.
 
 ### Choose the package size
 
-The table shows measurements for Overture 2026-07-22.0 in EPSG:3857. The default five-level world package grew from **1.45 GiB** to **1.47 GiB** with Divisions, an increase of 17.38 MiB (1.17%). The file contains 2,452 city points including 248 capitals (0.36 MiB) and 219 country labels (0.05 MiB). At the detailed level, 374 distinct land boundaries and 183 maritime boundaries are split into smaller segments to limit how much geometry a close-up query reads. When SQLite has DBSTAT support, each layer in the JSON report includes its allocated `bytes` and the portion used by its R-tree in `index_bytes`.
+The table shows measurements for Overture 2026-07-22.0 in EPSG:3857. The default five-level world package grew from **1.45 GiB** to **1.48 GiB** with Divisions, an increase of 23.74 MiB. Adding outer limits to a package that already included shared borders and labels accounted for 6.36 MiB. The file contains 2,452 city points including 248 capitals (0.36 MiB) and 219 country labels (0.05 MiB). The detailed level covers 374 distinct land boundaries, 183 shared maritime boundaries and outer limits from 208 territorial areas. Dense lines are split into smaller segments to limit how much geometry a close-up query reads. When SQLite has DBSTAT support, each layer in the JSON report includes its allocated `bytes` and the portion used by its R-tree in `index_bytes`.
 
 To convert an existing six-level GeoPackage produced by this utility, run the following command in the preparation environment. It copies the five default layers into a new file, rebuilds their indexes and checks the result. It leaves the original package intact and needs no Overture input.
 
@@ -131,7 +153,19 @@ For non-default selections, the utility prints matching server YAML. Update `ove
 
 Run `.venv-basemap/bin/python tests/basemap.py` to exercise synthetic Overture partitions, water features, both projection directions, polar clipping, boundary perspectives, city selection and indexed read-back. Add `--cell /path/to/US5NY1AI.000` with a release binary available to test WMS, WMTS, the four visibility switches, date-line wrapping, inspection and cache invalidation. Use the [same no-swap test environment](offline-checks.md) as other HTTP tests.
 
-### Local cost of borders and names
+### Local cost of adding outer territorial limits
+
+Two instances of the same release build used five-level EPSG:3857 packages with shared boundaries and names. The second package also included outer limits. Each server had four workers, one river chart and tile caching disabled. The table shows median request times over loopback, including PNG transfer, with 11 alternating requests per server after one warm-up. With maritime borders disabled, the PNGs matched byte for byte in all 11 views tested. These measurements depend on hardware and the requested area.
+
+| View | Shared borders only | With outer limits |
+| --- | ---: | ---: |
+| WMS Channel Islands, 920 × 740 | 4.84 ms | 5.00 ms |
+| WMTS near Guernsey, zoom 9 | 2.37 ms | 2.48 ms |
+| WMTS Fiji, zoom 8 | 2.19 ms | 2.37 ms |
+| WMS world, EPSG:3857, 1024 × 1024 | 15.18 ms | 17.54 ms |
+| WMS New York Harbor, 768 × 512 | 3.59 ms | 3.56 ms |
+
+### Earlier comparison of shared borders and names
 
 Two release servers ran on loopback with four workers, tile caching disabled, one river chart and five-level EPSG:3857 packages from the same release. The baseline used the previous server and land-only package. Each time is the median of 11 requests after one warm-up, alternating server order, including PNG transfer. With all four switches turned off on the new server, the resulting PNGs matched the baseline byte for byte in all eight views.
 

@@ -71,6 +71,15 @@
           "required": ["coastline"],
           "properties": {
             "coastline": {"type": "string", "minLength": 1},
+            "standalone": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean", "default": true},
+                "id": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,96}$", "default": "basemap"},
+                "title": {"type": "string", "minLength": 1, "default": "World basemap"}
+              }
+            },
             "attribution": {"type": "string"},
             "scale_multiplier": {"type": "number", "exclusiveMinimum": 0},
             "levels": {

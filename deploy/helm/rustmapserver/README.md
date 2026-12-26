@@ -6,6 +6,22 @@ Each [configured S-57 source](../../../docs/deployment.md#configure-the-charts) 
 
 The chart installs one Deployment, a configuration ConfigMap, a ClusterIP Service on port 8080 and optionally an Ingress. It uses existing storage, an internal registry and the cluster's existing ingress controller. There are no chart dependencies or setup images.
 
+## Publish the world basemap
+
+Mount the prepared package on the read-only charts PVC. This example publishes **World basemap** alone. Keep your S-57 sources to publish both charts and the basemap. The standalone block shows the defaults. Set its `enabled` value to false only when you want a chart background without a separate map entry.
+
+```yaml
+config:
+  sources:
+    local: null
+  overview:
+    coastline: basemaps/world.gpkg
+    standalone:
+      enabled: true
+      id: basemap
+      title: World basemap
+```
+
 ## Choose a profile
 
 The default and `values-rancher.yaml` retain one replica with an existing disk cache PVC. The production overlay adds independent per-pod caches, CPU autoscaling, a disruption budget, topology spreading, ingress restrictions and a private metrics Service. Prepare the site configuration before installing. The production overlay expects a multi-node readable chart claim and site monitoring. Follow the [production operations guide](../../../docs/operations.md) for installation, network selectors, dashboard, alerting, sizing, controlled data updates and rollback.
@@ -28,7 +44,7 @@ When packaging this chart for air-gapped use, supply the operations guide and [G
 
 ## Install or upgrade a single replica
 
-Use the target cluster's Rancher kubeconfig. From this directory the following commands validate and apply the release to an existing namespace. You can replace `.` with the packaged `rustmapserver-0.6.0.tgz` path.
+Use the target cluster's Rancher kubeconfig. From this directory the following commands validate and apply the release to an existing namespace. You can replace `.` with the packaged `rustmapserver-0.7.0.tgz` path.
 
 ```sh
 helm lint . -f values-rancher.yaml

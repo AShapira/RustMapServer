@@ -16,6 +16,8 @@
 !licenses/**
 !tools/dictionary.py
 !viewer/
+!viewer/manual/
+!viewer/manual/**
 !viewer/index.html
 !viewer/noaa.html
 !viewer/objects.css
@@ -28,3 +30,4 @@
 !deploy/image/config.yaml
 !deploy/image/IHO-TEST-NOTICE.txt
 !deploy/image/native.sh
+!deploy/image/sqlite.sh

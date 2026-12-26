@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="An offline guide to viewing electronic charts, deploying RustMapServer and building GIS clients.">
+<title>RustMapServer manual</title>
+<link rel="stylesheet" href="manual.css">
+</head>
+<body id="top">
+<a class="skip" href="#start">Skip to manual</a>
+<header>
+  <div class="bar">
+    <a class="brand" href="#top">
+      <svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="#99e8da" stroke-width="1.6" aria-hidden="true"><circle cx="18" cy="18" r="14"/><path d="M18 0v7M0 18h7m22 0h7M18 29v7"/><path d="m24 6-2 15-10 9 2-15Z" fill="#99e8da"/><path d="m14 15 8 6-10 9Z" fill="#196371"/></svg>
+      RustMapServer <span>Manual</span>
+    </a>
+    <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Contents</button>
+    <a href="../" id="directory" hidden>Layers</a>
+    <button id="print" hidden>Print / PDF</button>
+    <button id="save" hidden><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 1v12m-5-5 5 5 5-5M2 12v6h16v-6"/></svg>Save offline</button>
+  </div>
+  <div id="notice" role="status"></div>
+</header>
+<div class="page">
+<aside id="sidebar" aria-label="Manual navigation">
+  <div id="finder" hidden>
+    <label for="query"><svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input id="query" type="search" placeholder="Search manual" aria-label="Search manual" autocomplete="off">
+    </label>
+    <p id="count" role="status"></p>
+  </div>
+  <nav id="results" aria-label="Search results" hidden></nav>
+  <nav id="contents" aria-label="Contents">
+    <a href="#start">Getting started</a>
+    <strong>Chart viewer</strong>
+    <a href="#viewer">Open a chart</a>
+    <a href="#scale">Scale and coverage</a>
+    <a href="#inspect">Inspect and search</a>
+    <a href="#settings">Chart settings</a>
+    <a href="#review">Advanced review</a>
+    <strong>World basemap</strong>
+    <a href="#basemap">Explore the world map</a>
+    <a href="#build">Prepare a GeoPackage</a>
+    <strong>Server operations</strong>
+    <a href="#deploy">Install offline</a>
+    <a href="#configure">Configure layers</a>
+    <a href="#operate">Cache and monitoring</a>
+    <a href="#update">Deploy and update</a>
+    <strong>GIS clients</strong>
+    <a href="#services">Connect a client</a>
+    <a href="#wms">WMS maps</a>
+    <a href="#wmts">WMTS tiles</a>
+    <a href="#identify">GetFeatureInfo</a>
+    <a href="#features">OGC API Features</a>
+    <a href="#portrayal">Display parameters</a>
+    <strong>Reference</strong>
+    <a href="#help">Troubleshooting</a>
+    <a href="#glossary">Terms and credits</a>
+  </nav>
+</aside>
+<main id="start">
+  <div class="intro">
+    <p class="eyebrow">Getting started</p>
+    <h1>Working with electronic charts</h1>
+    <p class="lead">Use RustMapServer to explore a chart, check a correction or bring chart data into another GIS. Start with the task in front of you.</p>
+    <div class="tasks">
+      <a href="#viewer"><b>Use the viewer</b><span>Find a cell or inspect a buoy</span></a>
+      <a href="#basemap"><b>Read the basemap</b><span>Interpret borders and labels</span></a>
+      <a href="#deploy"><b>Run a server</b><span>Install and check a delivery</span></a>
+      <a href="#services"><b>Build a GIS client</b><span>Request images and features</span></a>
+    </div>
+    <p class="note caution"><b>For onshore use only.</b> Do not use these displays for navigation. RustMapServer provides no route checks, vessel clearance calculations or alarms. A display setting cannot establish safe passage.</p>
+    <p class="small">This manual works without internet access. Use <b>Save offline</b> on the server to take a single illustrated HTML file with you. Open that file in a browser or print it to PDF. Live maps and example requests need a connection to your chart server.</p>
+  </div>
+
+  <section id="viewer">
+    <p class="eyebrow">Chart viewer</p>
+    <h2>Open a chart</h2>
+    <p>An electronic navigational chart (ENC) comes in geographic pieces called <em>cells</em>. A layer can contain a single cell, a complete exchange set or thousands of cells in a catalog. The layer name tells you which collection you are viewing. The chart under the pointer tells you which cell supplied a particular object.</p>
+    <ol>
+      <li>Open your site’s chart address. On the example workstation use <code>http://127.0.0.1:8080/</code>. Look for the title, active cell count and any warnings in the layer directory.</li>
+      <li>Choose <b>Open viewer</b> for the layer you need. It opens in another tab. Use <b>Layers</b> to return to the directory or <b>Manual</b> in the footer to keep these instructions beside the map.</li>
+      <li>With a world background the viewer starts at <b>Catalog extent</b>. With charts alone it selects a cell. Open the region list to jump to a cell by ID. For more than 20 cells, type part of the ID in <b>Find cell</b> to narrow the list.</li>
+      <li>Drag to pan. Roll the wheel over the point of interest or use <b>+</b> and <b>−</b> to change scale. Click an object and check the chart ID, edition and update before recording a finding.</li>
+    </ol>
+    <figure><img src="chart.jpg" width="1140" height="720" alt="NOAA chart in WMS mode. The cell selector and palette are above the map. Zoom controls are on the right and the ruler is at bottom left."><figcaption>NOAA cell US5NY1BH. At this window width the sliders icon at the top right opens Chart settings. The cell is compiled at 1:12,000 and this view is displayed at about 1:12,952.</figcaption></figure>
+    <h3>Move around without losing your place</h3>
+    <table>
+      <thead><tr><th>Control</th><th>When to use it</th></tr></thead>
+      <tbody>
+        <tr><td>Target</td><td>Reset to the selected region after panning away. Choose Catalog extent from the list to fit the collection again.</td></tr>
+        <tr><td>World</td><td>Fit the entire Web Mercator world. Available with the offline background. Select your cell again to return.</td></tr>
+        <tr><td>Four corners</td><td>Enter full screen to inspect a busy area. Use the control again or the browser’s full-screen exit key to leave.</td></tr>
+        <tr><td>WMTS / WMS</td><td>Use tiles for repeated pans over a familiar area. Choose WMS for a single image composed for the current extent. WMTS appears when the server offers tiles.</td></tr>
+        <tr><td>Day / Dusk / Night</td><td>Change the palette without changing object visibility. Compare with Day if a symbol is difficult to distinguish.</td></tr>
+        <tr><td>Keyboard</td><td>Tab to the map. Arrow keys move the view, <kbd>+</kbd> or <kbd>−</kbd> zoom, and <kbd>Enter</kbd> inspects the centre. Use <kbd>Esc</kbd> to dismiss a panel.</td></tr>
+      </tbody>
+    </table>
+    <h3>Give a colleague a starting view</h3>
+    <p>Append one of these paths to your server address. Replace <code>local</code> with the layer ID shown in the directory. A named cell must exist in that layer. The last two forms require the world background.</p>
+    <pre><code>/viewer?layer=local&amp;area=US5NY1BH&amp;mode=wms
+/viewer?layer=local&amp;area=world&amp;mode=wmts
+/viewer?layer=local&amp;area=-2.38,49.42,9</code></pre>
+    <p>A location takes longitude, latitude in degrees and integer zoom 0–22. West and south are negative. A link sets the opening position. Include your display settings and chart edition separately when asking someone to reproduce an observation.</p>
+  </section>
+
+  <section id="scale">
+    <h2>Read scale and coverage</h2>
+    <p>Look beside the distance ruler. <b>Z15</b> describes the zoom, <b>1:12,952</b> describes the map at its centre and <b>EPSG:3857</b> identifies the projection. The scale uses ground resolution and a nominal 0.28 mm pixel. It changes with latitude even at the same zoom. Screen scaling can change the distance you would measure with a physical ruler.</p>
+    <p>The scale beside a cell ID is its <b>compilation scale</b>. A chart compiled at 1:12,000 usually contains finer detail than one compiled at 1:80,000. Enlarging a small-scale chart cannot add survey detail.</p>
+    <h3>Why an outline replaces the chart</h3>
+    <p>With the overview enabled, the server compares the map denominator with each cell’s compilation denominator multiplied by the configured limit. By default a 1:50,000 chart can draw through 1:200,000. At 1:250,000 you see its rectangular extent where no other chart can draw. The same rule applies to overview cells.</p>
+    <ol>
+      <li>Click inside an uncovered box. A single match takes you to a covered point at a usable scale.</li>
+      <li>For overlapping boxes, the list starts with the smallest denominator, then sorts equal scales by cell ID. Hover or use <kbd>Tab</kbd> to preview each outline. Select a row or press <kbd>Enter</kbd>.</li>
+      <li>If the click opens object details, a chart already covers that point. Choose the cell by ID if you need a particular region.</li>
+    </ol>
+    <p>Actual coverage can include holes, islands and exclusions. The renderer draws boxes first, then chart coverage from coarse to fine. Choosing a region moves the view and leaves other cells in the layer available. Check <b>Chart</b> in object details to confirm the source.</p>
+  </section>
+
+  <section id="inspect">
+    <h2>Inspect and search for objects</h2>
+    <p><b>To understand a mark you can see, click it.</b> Aim at the symbol anchor or the line itself. A label may be offset. In Object details step through matches. Nearby points come first, then lines and areas containing the click. A depth area underneath a buoy can be a perfectly valid second result.</p>
+    <p>Read the object class, position, chart, scale, edition and update. Expand <b>S-57 attributes</b> for the encoded values. Record the cell and update with the object’s name. The selected safety contour belongs to that cell and can change across the next chart boundary.</p>
+    <h3>Find a named buoy</h3>
+    <p><b>To locate an object by class or name, use Search objects.</b> Search reads the chart data in the visible area, including objects hidden by the current display settings. The following exercise uses the NOAA delivery shown here. Substitute a known object from your own layer.</p>
+    <ol>
+      <li>Choose cell <code>US5NY1BH</code>. Check that the view is at zoom 10 or closer.</li>
+      <li>Open <b>Search objects</b>, choose <b>Buoy, lateral</b> (<code>BOYLAT</code>) and enter <code>a34</code>. Choose <b>Search</b>. Name matching ignores case and accepts part of a primary or national name.</li>
+      <li>Choose <b>Woodsburgh Channel Buoy A34</b>. The viewer brings its geometry into view. Cyan marks matches and amber marks your selection.</li>
+      <li>Click the mark to inspect it while keeping the search open. Press <kbd>Esc</kbd> to close details and again to close search.</li>
+    </ol>
+    <figure><img src="search.jpg" width="1140" height="720" alt="The search panel contains the lateral buoy query a34 and Woodsburgh Channel Buoy A34 is selected on the chart."><figcaption>A search result remains selected while you investigate the surrounding chart. The viewer shows up to 25 matches. Narrow the area or name to reduce a long list.</figcaption></figure>
+    <p class="note"><b>Missing Search objects?</b> The operator may have disabled the feature service. It is also absent on the protected IHO test layer. Point inspection uses GetFeatureInfo independently.</p>
+  </section>
+
+  <section id="settings">
+    <h2>Choose chart settings</h2>
+    <p>Open <b>Chart settings</b> beside the palette. For a first pass leave <b>Chart detail</b> on Standard, turn on <b>Depth soundings</b> and <b>Depth contours</b>, then choose <b>Apply</b>. To see geographic labels, enable chart place names. <b>All</b> adds chart objects. Text, accuracy and review overlays have their own controls.</p>
+    <p>If a <b>Profile</b> menu appears, selecting a profile loads the operator’s settings into the draft. Choosing Standard or All under Chart detail clears object overrides while preserving depth and text choices. <b>Custom</b> opens the individual object controls. Switching between Quick and Advanced settings keeps the same draft. Cancel, the close button or Escape discards unapplied edits.</p>
+    <h3>Understand what the colours mean</h3>
+    <p>The built-in Standard profile starts in metres with two water shades, a requested safety contour of 30 m and a safety depth of 30 m. The values control two different things.</p>
+    <ul>
+      <li><b>Safety contour</b> divides depth areas. Each cell uses the requested contour if present, otherwise the next deeper one. For an 8 m request, a cell offering 5 and 10 m highlights 10 m. A neighbouring cell may highlight 8 m. If no line is deep enough, the colours use the request and there is no substitute line.</li>
+      <li><b>Safety depth</b> emphasizes individual soundings at or below the chosen value. For 7 m, a sounding of 7 m is emphasized and one of 8 m is ordinary. Enable soundings to see the effect.</li>
+    </ul>
+    <figure><img src="settings.jpg" width="570" height="688" alt="Advanced Depths tab set to metres, safety contour 8 m, safety depth 7 m, and four shades."><figcaption>The legend previews the requested thresholds. Click the chart after applying to see which contour that cell actually used.</figcaption></figure>
+    <p>To compare four bands, open <b>Advanced settings → Depths</b>. Set Water shades to 4, shallow to 2 m, safety contour to 8 m and deep to 30 m. Keep them in ascending order. Equal cutoffs can merge bands. Intertidal areas retain their own colour. Try the shallow pattern if adjacent shades are hard to distinguish.</p>
+    <p>Changing depth units converts values already entered in the viewer. The labels for soundings and contours follow your choice. Heights, ranges and clearances keep their own units. For configuration files and service requests enter thresholds in metres.</p>
+  </section>
+
+  <section id="review">
+    <h2>Review a chart in detail</h2>
+    <p>In Advanced settings type a term or a six-character class such as <code>BOYLAT</code>. Clear the search or select a tab to see the full section. Choose an inspection goal and make one change at a time.</p>
+    <table>
+      <thead><tr><th>Goal</th><th>Controls to try</th></tr></thead>
+      <tbody>
+        <tr><td>Isolate aids</td><td>In <b>Objects</b> expand Buoys and beacons. Clear Buoy, lateral to hide that class. A partial check means individual choices differ. Toggling a whole group clears its class exceptions. Base objects remain protected.</td></tr>
+        <tr><td>Read names</td><td>In <b>Text</b> choose Important, All or Custom. Use Custom to combine aids, lights and names. Prefer national names when a local spelling helps. A feature may lack a name, or another label may occupy that space.</td></tr>
+        <tr><td>Examine lights</td><td>In <b>Symbols</b> try paper chart point symbols, symbolized boundaries and extended sector lines. The latter use nominal light range where encoded. Zoom in before drawing a conclusion from crowded symbols.</td></tr>
+        <tr><td>Trace a chart edge</td><td>In <b>Accuracy</b> enable coverage and overscale patterns. Coverage outlines follow chart limits and exclusions. Overscale marks enlargement past compilation scale. Survey quality and low positional accuracy marks convey separate source attributes.</td></tr>
+        <tr><td>Find a missing mark</td><td>Check the minimum display scale filter (SCAMIN) in Accuracy. Temporarily disabling it can reveal optional objects at smaller scales. Inspect extra information and document reference marks where available.</td></tr>
+        <tr><td>Check a seasonal object</td><td>In <b>Dates</b> set a day or an inclusive start and end date. Enable date highlights. Blank dates use today in UTC. The filter evaluates objects in the installed edition. To inspect a previous delivery, open a layer containing that delivery.</td></tr>
+        <tr><td>Inspect a correction</td><td>In <b>Updates</b> highlight the latest applied update. Orange marks show additions and changes. Crosses or dashed outlines show removals. A base cell alone has no previous state to compare.</td></tr>
+        <tr><td>Declutter the background</td><td>Use <b>Basemap</b> to hide cities, country names or either kind of border. This tab needs a package with Divisions. Chart text has its own settings.</td></tr>
+      </tbody>
+    </table>
+    <h3>Return to a known display</h3>
+    <p><b>Reset</b> in an advanced section replaces just that part of the draft with server defaults. <b>Server defaults</b>, where offered, replaces the whole draft. Choose Apply. <b>Restore standard display</b> acts immediately, including depths, units, dates and review overlays. The reduced-detail warning offers the same shortcut. The position and palette stay in place.</p>
+    <p>The viewer remembers applied choices per path and layer when browser storage is available. WMS and WMTS share those choices. New server defaults invalidate the saved chart selection on the next load. Basemap switches are stored separately. To compare two workstations, record the explicit settings, zoom, layer and delivery.</p>
+  </section>
+
+  <section id="basemap">
+    <p class="eyebrow">World basemap</p>
+    <h2>Explore the world map</h2>
+    <p>On the directory page look for <b>World basemap</b> in Available layers. The source is <b>Basemap</b> and the dash in the Cells column means the map is independent of the chart catalog. Your operator can give it a different name. Choose <b>Open viewer</b> to see the whole world without charts or cell outlines.</p>
+    <ol>
+      <li>Pan and zoom as in the chart viewer. Choose <b>World</b> to fit the map again. Try the Day, Dusk and Night palettes. Switch between WMTS and WMS if both are offered.</li>
+      <li>Open <b>Basemap settings</b> with the sliders button. Turn off Cities or Maritime borders and choose <b>Apply</b>. Your choices are saved separately for this layer. <b>Restore all overlays</b> turns all four back on. A land-and-water package has no switches.</li>
+      <li>To inspect a chart object or search for a buoy, return to <b>Layers</b> and open an ENC layer. The world layer supplies map images only. An operator can also provide the background behind charts while hiding the separate entry.</li>
+    </ol>
+    <p>Try <code>/viewer?layer=basemap&amp;area=-2.38,49.42,9</code> for the Channel Islands view below. Substitute the published ID if it differs. See <a href="#world-server">server setup</a> and <a href="#world-client">JavaScript requests</a> to publish or consume this layer.</p>
+    <h3>Read the background</h3>
+    <p>Outside chart coverage, the optional world layer gives geographic context. It comes from an offline snapshot of Overture Maps. Land is a generalized polygon with water cut out. The source includes lakes, reservoirs, other polygonal water and rivers. By default the builder keeps inland water of about 10 km² or more and rivers about 100 m wide or more. Narrow channels can disappear. A missing background feature says nothing about navigability.</p>
+    <figure><img src="waters.jpg" width="1140" height="748" alt="The standalone world basemap shows dashed blue lines around Guernsey and Jersey meeting shared borders off the coast of France."><figcaption>The Channel Islands at Z9 in the standalone viewer. The arc west and north of Guernsey comes from its territorial area. Shared lines already enclose Jersey. Saint Peter Port and St Helier are capital labels.</figcaption></figure>
+    <dl class="key">
+      <dt class="land">Solid line</dt><dd>Country land border.</dd>
+      <dt class="sea">Blue dashes</dt><dd>Shared maritime borders at all zooms. <b>Outer territorial limits appear from Z5</b> at the same line style. One Maritime borders switch controls both. WMS uses the equivalent horizontal resolution.</dd>
+      <dt class="dispute">Dots</dt><dd>An unresolved dispute. The operator may have built this file for a particular country perspective.</dd>
+      <dt class="places">Ring or point</dt><dd>A ring with bold text marks a national or territory capital. Other major cities use a dot. English names take precedence, with the primary name as fallback.</dd>
+    </dl>
+    <p>Divisions supplies shared boundaries. To complete open arcs the builder pairs a country or dependency’s full territorial area with its land area. It takes exterior edges and removes shared borders, land segments, duplicates and artificial date-line cuts. It skips Antarctica’s rectangular world envelope. The lines represent Overture’s approximate extents. No offshore distance is calculated. These lines do not describe exclusive economic zones or establish legal limits.</p>
+    <h3>Why names appear and disappear</h3>
+    <p>Country labels are eligible from Z1 through Z6. Cities join progressively. An eligible city can qualify by either population or the source’s prominence score. The renderer places higher-ranked names first and omits collisions. Chart coverage draws over the background.</p>
+    <table>
+      <thead><tr><th>First zoom</th><th>Prominence</th><th>Population or other qualification</th></tr></thead>
+      <tbody>
+        <tr><td>2</td><td>97</td><td>8 million</td></tr>
+        <tr><td>3</td><td>93</td><td>3 million</td></tr>
+        <tr><td>4</td><td>88</td><td>1 million</td></tr>
+        <tr><td>5</td><td>85</td><td>500,000 or any remaining capital</td></tr>
+        <tr><td>6</td><td>80</td><td>250,000</td></tr>
+      </tbody>
+    </table>
+    <p>Some large localities lack a city classification. They need both a population of at least one million and prominence of at least 70 to enter consideration. Population alone cannot qualify a borough. To check attribution, open <b>Chart settings → Basemap → Border styles and map credits</b>.</p>
+  </section>
+
+  <section id="build">
+    <h2>Prepare a world GeoPackage</h2>
+    <p>Skip this step if your site supplies the finished file. Run the builder on a preparation machine with the matching project source, Python 3.11 or later and a Shapely build using GEOS 3.12 or later. Provide local scratch space and a complete Overture release. The running server reads only the result.</p>
+    <h3>From an offline drive</h3>
+    <p>Mount the release locally or on a network drive. Under the release directory expect GeoParquet partitions <code>theme=base/type=land/</code> and <code>theme=base/type=water/</code>. For borders and names include <code>division</code>, <code>division_boundary</code> and <code>division_area</code> under <code>theme=divisions/type=…/</code> in that same release.</p>
+    <p>Stage Python wheels and their dependencies for the preparation machine in <code>/media/wheels</code>. From the project root, replace the example paths and release with your own. Omit <code>--with-divisions</code> for land and water alone.</p>
+    <pre><code>python3 -m venv .venv-basemap
+.venv-basemap/bin/python -m pip install --no-index \
+  --find-links /media/wheels -r tools/requirements-basemap.txt
+.venv-basemap/bin/python tools/build_basemap.py \
+  --source /mnt/overture/release/2026-07-22.0 \
+  --scratch /work/overture-2026-07-22 \
+  --output /staging/world.gpkg --with-divisions --workers 4</code></pre>
+    <h3>From an object store</h3>
+    <p>On a machine that can reach the store, supply <code>--source s3://bucket/release/2026-07-22.0</code> or use a private file with <code>--env-file /private/overture.env</code> in place of <code>--source</code>. This example uses a compatible S3 endpoint.</p>
+    <pre><code>OVERTURE_RELEASE_URI=s3a://overture/release/2026-07-22.0
+S3_ENDPOINT=https://object-store.example
+S3_REGION=us-east-1
+S3_PATH_STYLE_ACCESS=true
+S3_SSL_ENABLED=true</code></pre>
+    <p>Use the AWS credential chain or supply <code>S3_ACCESS_KEY</code> and <code>S3_SECRET_KEY</code> together, plus <code>S3_SESSION_TOKEN</code> if required. Keep credentials off the chart mount and out of URLs. The process environment overrides the private file. Explicit <code>--source</code> overrides <code>OVERTURE_RELEASE_URI</code> and <code>OVERTURE_RELEASE_DIR</code>.</p>
+    <h3>Choose the detail and perspective</h3>
+    <ul>
+      <li>Default <b>EPSG:3857</b> matches the viewer and clips to approximately ±85.051129°. Use <code>--crs EPSG:4326</code> with the original release for polar coverage. Reprojecting clipped data cannot restore missing polar areas.</li>
+      <li>Change the water thresholds with <code>--min-lake-km2</code> and <code>--min-river-width-m</code>. River width is estimated from area and perimeter. Line features get no artificial width.</li>
+      <li>Add <code>--perspective CA</code> alongside Divisions to request the Canadian view, or substitute another supported two-letter code. The builder checks accepted and disputed variants supplied by Overture. Without an alternative a disputed line stays dotted. Record the choice with the delivery.</li>
+    </ul>
+    <p>The default package contains five indexed land layers and, with Divisions, matching border lines and two point tables. Read the table from the top and take the first matching denominator. Spatial indexes limit the geometry read for a request.</p>
+    <table>
+      <thead><tr><th>Land table</th><th>Minimum denominator</th><th>Generalization tolerance</th></tr></thead>
+      <tbody>
+        <tr><td>land_world</td><td>100,000,000</td><td>0.2°</td></tr>
+        <tr><td>land_coarse</td><td>25,000,000</td><td>0.05°</td></tr>
+        <tr><td>land_medium</td><td>5,000,000</td><td>0.01°</td></tr>
+        <tr><td>land_fine</td><td>500,000</td><td>0.001°</td></tr>
+        <tr><td>land_detailed</td><td>0</td><td>0.0002°</td></tr>
+      </tbody>
+    </table>
+    <p>These are simplification settings. Positional accuracy depends on the source. Mercator level selection uses projected resolution divided by 0.28 mm for consistent tiles. Geographic requests use centre ground scale. Chart eligibility uses ground scale in both cases.</p>
+    <p>The five-level July 2026 example occupied about 1.48 GiB with Divisions. To retain unsimplified land, add <code>--levels world,coarse,medium,fine,detailed,full</code>. For any custom selection copy the builder’s matching <code>overview.levels</code> YAML. For the default selection omit that key.</p>
+    <h3>Check the output before installing it</h3>
+    <p>Use a separate scratch directory per immutable release. A retry can reuse completed work. Move an incomplete <code>*.partial.gpkg</code> aside first. The builder checks geometry, coordinate systems, spatial indexes and database integrity. Keep its JSON report with the file. Compare the SHA-256 after transfer and confirm the expected layers, release and outer limit counts.</p>
+    <p>When upgrading from 0.6.0, rebuild the GeoPackage from the original Overture data before switching the server. The old package lacks the required format version. To refresh borders using matching version 1 land tables, add <code>--reuse-land /staging/world.gpkg</code> to the original Divisions build and choose a new output path. Keep the release, thresholds, CRS and levels the same. To change only the CRS, use the existing version 1 GeoPackage as <code>--source</code> with a new output and <code>--crs</code>. Omit the Divisions and perspective flags for conversion.</p>
+  </section>
+
+  <section id="deploy">
+    <p class="eyebrow">Server operations</p>
+    <h2>Install a server offline</h2>
+    <p>For a first installation use the image’s default YAML configuration and one extracted chart delivery. The image includes the executable, chart symbols, fonts, GDAL support files, viewer and manual. Supply your own charts, optional world file and private cache. No public map, font or package service is contacted at runtime.</p>
+    <h3>Bring the image to the workstation</h3>
+    <p>For security review, keep the original scan reports with the image, software inventory and OpenVEX document. The release build tests the included SQLite library for spatial indexing and confirms that FTS5 is absent. Its VEX statements cover five FTS5 advisories for that specific library checksum. They do not apply to other SQLite installations on the host or basemap preparation machine.</p>
+    <p>The following commands assume Linux amd64, a shell and Podman. The example tag <code>localhost/rustmapserver:0.7.0</code> stands for your tested build. Replace it consistently with the tag in your archive. Use the matching deployment files. If your site mirrors images internally, use its approved image reference.</p>
+    <ol>
+      <li>On the preparation host, run <code>podman pull ghcr.io/ashapira/rustmapserver:0.7.0</code> followed by <code>podman tag ghcr.io/ashapira/rustmapserver:0.7.0 localhost/rustmapserver:0.7.0</code>, or build from the matching source using <code>podman build -f Containerfile -t localhost/rustmapserver:0.7.0 .</code>. A fresh source build needs access to its build dependencies.</li>
+      <li>Export the image, record its checksum and transfer the archive and verified checksum to the site. Keep the image identity and delivery record together.</li>
+    </ol>
+    <pre><code>podman save -o rustmapserver.tar localhost/rustmapserver:0.7.0
+sha256sum rustmapserver.tar &gt; rustmapserver.tar.sha256</code></pre>
+    <p>On the isolated host, stop if the checksum fails. Otherwise load the archive and inspect the reported name.</p>
+    <pre><code>sha256sum -c rustmapserver.tar.sha256 &amp;&amp; podman load -i rustmapserver.tar
+podman image inspect localhost/rustmapserver:0.7.0 --format '{{.Id}}'</code></pre>
+    <h3>Start a local instance</h3>
+    <p>Put one extracted S-57 delivery in <code>./charts</code>. Keep each eight-character <code>.000</code> base cell with its numbered updates. Make the directory tree readable and traversable by the container’s UID and GID 65532. The commands below create a private volume and bind the service to this machine’s loopback interface.</p>
+    <pre><code>podman volume create --ignore --uid 65532 --gid 65532 rustmap-cache
+podman run -d --name rustmap --pull=never --read-only \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/charts:/charts:ro" -v rustmap-cache:/cache \
+  localhost/rustmapserver:0.7.0
+podman logs rustmap
+curl -fsS http://127.0.0.1:8080/readyz</code></pre>
+    <p>The first scan can take time. Wait for readiness, then open <code>http://127.0.0.1:8080/</code>. The default <b>Local charts</b> layer has ID <code>local</code>. Verify its cell count, choose a known cell and compare WMS and WMTS. Stop and start this same container with <code>podman stop rustmap</code> and <code>podman start rustmap</code>. A new mount or image requires recreating the container.</p>
+    <p class="note caution"><b>Before allowing other users to connect</b>, check the distribution rights for every source. The default feature service allows full S-57 geometry and public attribute downloads. Set <code>server.features: false</code> to disable that service and viewer search. GetFeatureInfo remains available.</p>
+    <h3>Read the manual with the service stopped</h3>
+    <p>On the running site open <code>/manual/</code> and select <b>Save offline</b> to download a single file with embedded illustrations. Alternatively copy the folder from a running or stopped container. Keep the files together and open <code>index.html</code>. The page, search and examples require no internet connection. Running the examples requires your local service.</p>
+    <pre><code>podman cp rustmap:/usr/share/doc/enc-server/manual ./rustmap-manual</code></pre>
+    <p>With a native installation use <code>enc-server --config /path/config.yaml</code> for this same directory, viewer and manual. The separate <code>--charts</code> command-line mode publishes a single <code>enc</code> layer from a directory or ZIP, with WMS, optional <code>--wmts</code> and pixel identification. Use YAML mode for named sources and the web interface.</p>
+  </section>
+
+  <section id="configure">
+    <h2>Configure chart layers</h2>
+    <p>Save the following as <code>config.yaml</code> on the host. This example assumes a directory <code>charts/delivery-02/</code> and a world file <code>charts/basemaps/world.gpkg</code>. Remove the entire <code>overview</code> block for a chart-only installation. The profile is optional.</p>
+    <pre><code data-config="site">server:
+  listen: "0.0.0.0:8080"
+  public_url: "http://127.0.0.1:8080"
+  delivery: delivery-02
+  wmts: true
+  features: true
+  workers: 2
+  queue_size: 8
+  queue_timeout_ms: 250
+charts_root: /charts
+sources:
+  local:
+    title: Local charts
+    directory: delivery-02
+overview:
+  coastline: basemaps/world.gpkg
+  scale_multiplier: 4
+  attribution: "Overture Maps · © OpenStreetMap contributors (ODbL)"
+cache:
+  enabled: true
+  directory: /cache/s57
+  disk_mib: 2048
+  min_free_mib: 256
+  memory_mib: 256
+presentation:
+  default_profile: standard
+  profiles:
+    harbor:
+      depth_shades: 4
+      shallow_contour: 2
+      safety_contour: 8
+      safety_depth: 7
+      deep_contour: 20
+      show_groups: [soundings, depth_contours]
+      text: important</code></pre>
+    <p>For this configuration add the following mount to the <code>podman run</code> command before the image name. Start the configured container with the previous one stopped and a free name, or recreate it with the new mount. A file mount must point to an existing readable file.</p>
+    <pre><code>-v "$PWD/config.yaml:/config/config.yaml:ro"</code></pre>
+    <h3>Map a chart delivery to a layer</h3>
+    <p>Each key under <code>sources</code> is a layer ID. Use 1–96 ASCII letters, digits, dots, underscores or hyphens. The server reserves <code>enc</code> and <code>enc_s63_test</code>. A title helps readers. Clients use the ID. Choose exactly one source type per entry. Paths must stay under <code>charts_root</code>, which defaults to <code>/charts</code>.</p>
+    <table>
+      <thead><tr><th>Key</th><th>Example value</th><th>Use it when</th></tr></thead>
+      <tbody>
+        <tr><td>directory</td><td><code>delivery-02</code></td><td>You want every base and update in the directory tree. Keep a single version of each cell in that tree.</td></tr>
+        <tr><td>catalog</td><td><code>exchange/ENC_ROOT/CATALOG.031</code></td><td>The supplier lists cell files in a catalog. Preserve relative paths and filename case. Unlisted files are ignored.</td></tr>
+        <tr><td>cell</td><td><code>harbor/US5NY1BH.000</code></td><td>You need one cell with its matching numbered updates. Other cells in that directory stay outside the layer.</td></tr>
+      </tbody>
+    </table>
+    <p>Extract exchanges first. Keep <code>.001</code>, <code>.002</code> and later corrections in sequence with the right edition. Duplicates and missing links can prevent startup. Cancellations and updates apply within each source. Put older and newer editions in separate sources for a comparison.</p>
+    <h3>Control what clients discover</h3>
+    <ul>
+      <li><code>listen</code> is the application socket. <code>public_url</code> is the address clients can actually open, including the external scheme and port. Use the external HTTPS address when a proxy publishes the service.</li>
+      <li>In a custom YAML file <code>wmts</code> defaults to false. The supplied image configuration enables it explicitly. <code>features</code> defaults to true. Restart after changing either and check the directory.</li>
+      <li><code>delivery</code> defaults to <code>auto</code>. For a site identifier use 1–64 ASCII letters, digits, dots, hyphens or underscores and change it for each release of data. The revision also contains a digest of the loaded catalogs.</li>
+      <li><code>overview.coastline</code> selects the prepared package for the ordinary S-57 layers. The server checks its metadata and indexes, detects its CRS and hashes the file for cache invalidation. Supply the credits appropriate to your data.</li>
+    </ul>
+    <h3 id="world-server">Publish a basemap with or without charts</h3>
+    <p>Adding <code>overview.coastline</code> automatically publishes the map. The following is a complete minimal configuration for serving only the world GeoPackage. Mount the prepared file at <code>/charts/basemaps/world.gpkg</code>. With the disk cache disabled this example needs no writable cache volume.</p>
+    <pre><code data-config="basemap">server:
+  listen: "0.0.0.0:8080"
+  public_url: "http://127.0.0.1:8080"
+  wmts: true
+cache:
+  enabled: false
+overview:
+  coastline: basemaps/world.gpkg
+  standalone:
+    enabled: true
+    id: basemap
+    title: World basemap</code></pre>
+    <p>The values under <code>standalone</code> are the defaults. Change <code>title</code> to rename the entry in the directory and GIS clients. Changing <code>id</code> also changes viewer links and requests. Use a valid layer ID distinct from every chart source. To keep the background only behind charts, supply an S-57 source and set <code>overview.standalone.enabled</code> to false. Restart after edits and refresh your GIS connection.</p>
+    <p>For Helm put these fields under <code>config</code>. For a basemap-only installation set <code>config.sources.local</code> to <code>null</code> to remove the chart’s default directory scan. Keep the read-only charts mount for the GeoPackage. Basemap tiles can use the ordinary disk cache. Chart warm-up and the feature service are inactive without chart sources.</p>
+    <h3>Set a house display</h3>
+    <p>The profile above makes <code>harbor</code> available in Chart settings. Change <code>default_profile</code> to <code>harbor</code> to start there. An optional <code>presentation.defaults</code> object modifies the built-in settings for named profiles and creates a <code>server</code> profile when values differ. Without an explicit default that becomes the starting profile. <code>standard</code> always retains the built-in values.</p>
+    <p>Lists in a profile replace inherited lists. Use <code>[]</code> to clear one. Use case-sensitive IDs of 1–48 ASCII letters, digits, hyphens or underscores. Reserved IDs are <code>standard</code>, <code>server</code>, <code>custom</code>, <code>default</code>, <code>day</code>, <code>dusk</code> and <code>night</code>. Use <a href="#portrayal">display parameters</a> to translate a tested client request into YAML.</p>
+    <h3>IHO test data</h3>
+    <p>The optional S-63 sample is limited to IHO test 5.1. The image contains the test-use notice at <code>/usr/share/doc/enc-server/IHO-TEST-NOTICE.txt</code>. Review it before use. An authorized tester supplies the exact prepared <code>5.1.zip</code> in a read-only directory mounted at <code>/opt/rustmapserver/samples/s63</code>, then sets <code>s63_sample: {enabled: true}</code>. The sample is exposed without a login on this server. Restrict access to the test environment.</p>
+    <p>Expect two Norwegian cells on <code>enc_s63_test</code> and the expired test permit warning SSE 25. A missing or altered archive produces a warning. The sample has no vector service or world overlay. Disable it after testing. This setting cannot load purchased encrypted charts.</p>
+  </section>
+
+  <section id="operate">
+    <h2>Manage the cache and monitor service</h2>
+    <p>Separate the immutable originals from disposable performance data. In YAML mode one process owns a private local disk cache. Give UID 65532 a writable <code>/cache</code> and let the process create <code>s57</code> with mode 0700. Use a filesystem with locking and a separate location per replica. The server can fall back to memory if the store is unavailable.</p>
+    <table>
+      <thead><tr><th>Setting</th><th>Standalone default and effect</th></tr></thead>
+      <tbody>
+        <tr><td>cache.disk_mib</td><td>2048 MiB shared by index entries, decoded S-57 data and cached WMTS tiles. Older entries are evicted. Leave room for the reserve and filesystem overhead.</td></tr>
+        <tr><td>cache.min_free_mib</td><td>256 MiB of free space to preserve before admitting a disk write. Check available storage if reuse drops.</td></tr>
+        <tr><td>cache.memory_mib</td><td>256 MiB decoded-cell budget. Allow additional memory for catalogs, GDAL, images and HTTP. <code>cache.enabled: false</code> turns off the disk store.</td></tr>
+        <tr><td>server.workers</td><td>2 simultaneous rendering, identification or search jobs. Allowed range 1–64. A normal cached tile hit avoids a new draw.</td></tr>
+        <tr><td>server.queue_size</td><td>8 waiting jobs. Range 0–1024. Zero rejects work immediately when all workers are busy.</td></tr>
+        <tr><td>server.queue_timeout_ms</td><td>250 ms to acquire a worker. Range 1–60,000. When the queue cannot accept work the service returns HTTP 503 with Retry-After.</td></tr>
+      </tbody>
+    </table>
+    <h3>Warm common areas</h3>
+    <p>Warming is off in the standalone image. Add the following top-level block for a busy location inside your coverage. Each replica prepares day views at the selected zoom and one level closer. With WMTS and disk caching it also prepares corresponding tiles. Use up to 16 centres with longitude −180 to 180, latitude −85 to 85 and zoom 2–21. Include a layer ID for every entry on multi-source servers.</p>
+    <pre><code>warmup:
+  enabled: true
+  areas:
+    - {layer: local, longitude: -73.69, latitude: 40.61, zoom: 14}</code></pre>
+    <p>Omit <code>areas</code> to sample up to twelve centres at zooms 14 and 15 across the ordinary sources. Warming trades a longer startup for fewer first-view delays. Check actual first-request timings and evictions before expanding the list.</p>
+    <h3>Check health and follow a slow request</h3>
+    <ol>
+      <li>Read <code>/livez</code> for liveness and <code>/readyz</code> or <code>/healthz</code> before sending traffic. During warming a live server can return 503 with <code>Retry-After</code> on readiness and client requests. Allow the initial catalog scan to finish.</li>
+      <li>Check <code>/layers</code>, <code>/cells/local</code> and <code>/cache</code>. An empty JSON object from the last endpoint indicates no active disk index. Check logs for the store path, lock or permission warning.</li>
+      <li>Read the viewer footer. Response time includes the requests through drawing, including retries. Size totals the PNGs. Compare a cold request with a repeat at the same position, palette and settings.</li>
+      <li>In the browser network panel record <code>X-Request-Id</code> and <code>X-ENC-Revision</code>. Correlate the ID with process logs. Include operation, layer, status and time when reporting a problem.</li>
+    </ol>
+    <p>Set <code>RUSTMAP_LOG_FORMAT</code> to <code>text</code> or <code>json</code>, <code>RUSTMAP_LOG_LEVEL</code> to <code>error</code>, <code>warn</code>, <code>info</code>, <code>debug</code> or <code>trace</code> and <code>RUSTMAP_LOG_SUCCESS_PERCENT</code> to 0–100. Direct runs default to text, info and 0. Compose and Helm sample 10 percent of successes. Use 100 briefly to diagnose requests.</p>
+    <p>Optional <code>server.metrics_listen</code> binds a separate Prometheus <code>/metrics</code> listener. Restrict it to monitoring clients. Check <code>rustmap_delivery_info</code> and <code>rustmap_catalogue_cells</code> per replica, then compare worker saturation, evictions and disk errors with request latency.</p>
+  </section>
+
+  <section id="update">
+    <h2>Deploy and update a site</h2>
+    <h3>One server behind NGINX</h3>
+    <p>Use the matching <code>deploy/compose</code> bundle and local copies of both images. Copy <code>.env.example</code> to <code>.env</code>. Set <code>RUSTMAP_IMAGE</code>, <code>NGINX_IMAGE</code> and <code>HTTPS_PORT</code>. Create the cache volume as in <a href="#deploy">Install offline</a>. Populate <code>charts/</code> and edit <code>config/config.yaml</code>. Match <code>nginx/default.conf</code> server name and the public URL to DNS and the site certificate. Supply <code>tls/fullchain.pem</code> and <code>tls/privkey.pem</code>.</p>
+    <pre><code>podman compose config
+podman compose up -d
+podman compose logs charts</code></pre>
+    <p>Only NGINX publishes a port. Check the public address and open the manual through it. After a YAML or data change restart <code>charts</code> then <code>nginx</code> to refresh the upstream address. For changed mounts, ports or images use <code>podman compose up -d --force-recreate</code>.</p>
+    <p>Provide site access controls. Pass query parameters and response headers through the proxy, including <code>X-ENC-Presentation</code>, <code>X-ENC-Warnings</code>, revision, request ID and retry timing. Avoid shared response caching, disk buffering, logging query strings or immediately retrying overload responses. Test the viewer, manual assets and API through the actual public address.</p>
+    <h3>Helm and multiple replicas</h3>
+    <p>Use the matching packaged chart or <code>deploy/helm/rustmapserver</code>. Place application YAML under <code>config</code> in site values. Set your image reference, public URL, read-only chart claim, access controls and ingress. Start with the single-replica values for a small site. Verify that all target nodes can read the volume before adding replicas.</p>
+    <pre><code>helm template charts . -n maps -f site.yaml
+helm upgrade --install charts . -n maps -f site.yaml --wait --timeout 15m</code></pre>
+    <p>For the production profile insert <code>-f values-production.yaml</code> before the site file in both commands. It enables warming, a 2 GiB decoded cache and scaling from 3 to 12 replicas. Each replica uses its own disk-backed 3 GiB temporary volume. Confirm capacity, metrics, network policy peers and ingress access before installation. Replacement pods start cold.</p>
+    <h3>Change a delivery and keep a rollback path</h3>
+    <ol>
+      <li>Stage an immutable sibling directory. Keep the previous files and image. Prepare new configuration paths and a new delivery ID. Verify update chains and the GeoPackage report in isolation. Never replace the file under a running reader.</li>
+      <li>For one server schedule a brief outage and restart with the new configuration. File configuration is read at startup. Sending SIGHUP does not reload it.</li>
+      <li>For production Helm use three upgrades with the production values file first. Start with the current site file and <code>--set maintenance=stopped</code>. Check that no old pods, serving endpoints or release autoscaler remain. Then use the new site file with <code>--set maintenance=verify</code>. Check every replica privately, for example with <code>kubectl -n maps port-forward deployment/charts 18080:8080</code> and individual pod forwards.</li>
+      <li>Confirm readiness, warnings, identical revisions and expected cell counts. Compare a known correction in WMS, WMTS, identification and, if enabled, Features. Check the browser-facing capabilities URLs, warm-up and the offline manual.</li>
+      <li>Reopen verified replicas using the new values and <code>--set maintenance=normal</code>. Recheck through the ingress. Refresh viewer and GIS sessions. The viewer rejects a partially drawn map if the revision changes.</li>
+    </ol>
+    <p>On failure keep traffic isolated. Restore the previous configuration, data and image, then restart and repeat the checks. With multiple replicas repeat the stopped, verify and normal phases using the previous delivery for verification and reopening.</p>
+  </section>
+
+  <section id="services">
+    <p class="eyebrow">GIS clients</p>
+    <h2>Connect a GIS client</h2>
+    <p>Choose a service by what you want to take away. For a composed image of a particular rectangle use WMS. For repeated browsing on a standard grid use WMTS. To analyze chart objects or export geometry use OGC API Features. To ask what lies under a pixel in a rendered view use GetFeatureInfo.</p>
+    <h3>Connect from a desktop GIS</h3>
+    <ol>
+      <li>Open the layer directory and confirm the layer ID. Substitute your site’s public address for <code>http://127.0.0.1:8080</code>. On another computer loopback points to that computer.</li>
+      <li>In the GIS data source manager create a WMS/WMTS connection or an OGC API Features connection. Paste the appropriate address below, give the connection a name and connect.</li>
+      <li>For a map choose the layer ID, style and an advertised CRS. For WMTS choose <code>WebMercatorQuad</code>. For vectors choose an object collection, for example <code>local.BOYLAT</code>. Limit retrieval to the current extent for a large catalog.</li>
+      <li>Zoom to a known covered area. Compare the chart ID and one object with the viewer at a similar scale. The viewer enables the configured background automatically. External clients opt in through <a href="#portrayal">request parameters</a>.</li>
+    </ol>
+    <pre><code>http://127.0.0.1:8080/wms
+http://127.0.0.1:8080/wmts?SERVICE=WMTS&amp;VERSION=1.0.0&amp;REQUEST=GetCapabilities
+http://127.0.0.1:8080/features/</code></pre>
+    <h3>Discover the published inventory</h3>
+    <table>
+      <thead><tr><th>HTTP GET path</th><th>Look for</th></tr></thead>
+      <tbody>
+        <tr><td><code>/layers</code></td><td>Available IDs, titles, counts, warnings and overview availability. Verify the intended source is active.</td></tr>
+        <tr><td><code>/cells/local</code></td><td>Cell IDs, bounds, centre, edition, update, compilation denominator and layer metadata. Use a covered centre for testing.</td></tr>
+        <tr><td><code>/metadata</code> and <code>/presentation</code></td><td>Object and attribute names, then available profiles, display fields and groups. The class dictionary may include classes absent from this delivery.</td></tr>
+        <tr><td><code>/wms?SERVICE=WMS&amp;VERSION=1.3.0&amp;REQUEST=GetCapabilities</code></td><td>XML with operation URLs, formats, layers, extents and styles. Substitute 1.1.1 to inspect the older interface.</td></tr>
+        <tr><td><code>/wmts?SERVICE=WMTS&amp;VERSION=1.0.0&amp;REQUEST=GetCapabilities</code></td><td>Tile matrix identifiers, styles and operation URLs when WMTS is enabled.</td></tr>
+        <tr><td><code>/features/collections</code> and <code>/features/api</code></td><td>Collection IDs and OpenAPI description. Follow links for the actual deployed URLs.</td></tr>
+      </tbody>
+    </table>
+    <h3>Run the JavaScript examples</h3>
+    <p>Use a browser tab on the server’s <b>layer directory</b>. Open developer tools and run one complete block at a time in the console, or adapt the block in a same-origin page. Each block uses native browser APIs. Review it before running it. For the chart examples, change <code>local</code> to your layer ID. They use NOAA cell US5NY1BH near Long Island. For a different delivery replace the coordinates and class as well. For the world layer alone, use the <a href="#world-client">standalone basemap example</a>.</p>
+    <p>The examples assume the server is published at the site root. Include your site prefix in the paths if needed. Opening a saved manual from disk does not connect it to a server. For a separate web application route requests through an approved same-origin endpoint or arrange appropriate cross-origin access at your site.</p>
+  </section>
+
+  <section id="wms">
+    <h2>Request a WMS map</h2>
+    <p>GetMap produces one PNG at the size and extent requested, up to 4096 × 4096 pixels. Match the image aspect ratio to the map extent in the selected projection. The most common source of a blank image is a reversed coordinate pair.</p>
+    <table>
+      <thead><tr><th>Version and system</th><th>Parameter</th><th>BBOX order</th><th>Pick</th></tr></thead>
+      <tbody>
+        <tr><td>1.3.0 geographic</td><td>CRS=EPSG:4326</td><td>south, west, north, east</td><td>I, J</td></tr>
+        <tr><td>1.3.0 longitude first</td><td>CRS=CRS:84</td><td>west, south, east, north</td><td>I, J</td></tr>
+        <tr><td>1.1.1 geographic</td><td>SRS=EPSG:4326</td><td>west, south, east, north</td><td>X, Y</td></tr>
+        <tr><td>Web Mercator</td><td>CRS or SRS=EPSG:3857</td><td>min X, min Y, max X, max Y in projected metres</td><td>By version</td></tr>
+      </tbody>
+    </table>
+    <h3>JavaScript · draw a map and inspect a click</h3>
+    <p>This example inserts a chart above the directory. Click it to print the matching JSON in the console. It converts the browser’s displayed size back to the requested pixel grid before asking for details. Reload the directory to clear the example.</p>
+    <pre><code data-example="wms">(async () =&gt; {
+  const layer = "local";
+  const map = {
+    SERVICE: "WMS", VERSION: "1.3.0", REQUEST: "GetMap",
+    LAYERS: layer, STYLES: "day", FORMAT: "image/png",
+    CRS: "EPSG:4326", BBOX: "40.600,-73.710,40.625,-73.665",
+    WIDTH: 768, HEIGHT: 640, ENC_PROFILE: "standard"
+  };
+  async function request(params) {
+    const res = await fetch("/wms?" + new URLSearchParams(params));
+    if (!res.ok) throw Error(res.status + " " + await res.text());
+    return res;
+  }
+  const image = new Image();
+  image.alt = "Example WMS chart";
+  image.style.maxWidth = "100%";
+  image.src = URL.createObjectURL(await (await request(map)).blob());
+  try { await image.decode(); }
+  finally { URL.revokeObjectURL(image.src); }
+  document.body.prepend(image);
+  image.scrollIntoView();
+  image.onclick = async event =&gt; {
+    const box = image.getBoundingClientRect();
+    const pixel = (offset, span, size) =&gt;
+      Math.max(0, Math.min(size - 1, Math.floor(offset * size / span)));
+    const info = await request({
+      ...map, REQUEST: "GetFeatureInfo", QUERY_LAYERS: layer,
+      I: pixel(event.clientX - box.left, box.width, map.WIDTH),
+      J: pixel(event.clientY - box.top, box.height, map.HEIGHT),
+      INFO_FORMAT: "application/json", FEATURE_COUNT: 8, BUFFER: 12
+    });
+    console.log(await info.json());
+  };
+})().catch(console.error);</code></pre>
+    <p>For several layers supply comma-separated <code>LAYERS</code> and matching style entries, or an empty <code>STYLES</code>. Select query layers from the displayed set. To overlay chart content on an existing map use <code>TRANSPARENT=true</code> with chart-only rendering. The world overview supplies an opaque background.</p>
+  </section>
+
+  <section id="wmts">
+    <h2>Request a WMTS tile</h2>
+    <p>WMTS 1.0.0 uses 256 × 256 PNG tiles on the EPSG:3857 <code>WebMercatorQuad</code> grid. Zoom 0 has one tile. Zoom <em>z</em> has 2<sup>z</sup> columns and rows, indexed from zero. Columns grow east and rows grow south from the north-west corner. Send integer zooms 0–22. A tile row counted from the south will put you in the wrong hemisphere.</p>
+    <h3>JavaScript · find the tile for a coordinate</h3>
+    <p>Supply longitude and latitude in degrees. The fractional part of the continuous tile position gives a pixel inside that tile. The example requests both the image and the information at that pixel. It wraps longitude and clamps latitude to the Web Mercator range.</p>
+    <pre><code data-example="wmts">(async () =&gt; {
+  const layer = "local";
+  const lon = -73.69, lat = 40.61, zoom = 15;
+  const n = 2 ** zoom;
+  const x = ((lon + 180) % 360 + 360) % 360 / 360 * n;
+  const phi = Math.max(-85.05112878, Math.min(85.05112878, lat))
+    * Math.PI / 180;
+  const y = (1 - Math.asinh(Math.tan(phi)) / Math.PI) * n / 2;
+  const index = v =&gt; Math.min(n - 1, Math.max(0, Math.floor(v)));
+  const pixel = v =&gt; Math.min(255, Math.max(0,
+    Math.floor((v - index(v)) * 256)));
+  const tile = {
+    SERVICE: "WMTS", VERSION: "1.0.0", REQUEST: "GetTile",
+    LAYER: layer, STYLE: "day", FORMAT: "image/png",
+    TILEMATRIXSET: "WebMercatorQuad", TILEMATRIX: zoom,
+    TILECOL: index(x), TILEROW: index(y)
+  };
+  async function request(params) {
+    const res = await fetch("/wmts?" + new URLSearchParams(params));
+    if (!res.ok) throw Error(res.status + " " + await res.text());
+    return res;
+  }
+  const image = new Image();
+  image.alt = "Example WMTS tile";
+  image.src = URL.createObjectURL(await (await request(tile)).blob());
+  try { await image.decode(); }
+  finally { URL.revokeObjectURL(image.src); }
+  document.body.prepend(image);
+  image.scrollIntoView();
+  const info = await request({
+    ...tile, REQUEST: "GetFeatureInfo", I: pixel(x), J: pixel(y),
+    INFOFORMAT: "application/json", FEATURE_COUNT: 8
+  });
+  console.log(tile, await info.json());
+})().catch(console.error);</code></pre>
+    <p>WMTS uses singular <code>LAYER</code> and <code>STYLE</code> and requires the style key. Use the same palette, profile, date and overview switches across the mosaic. Cancel obsolete requests while panning. Bound concurrency and respect the server’s retry delay. If a delivery revision changes, discard the unfinished view before drawing again.</p>
+  </section>
+
+  <section id="identify">
+    <h2>Interpret GetFeatureInfo</h2>
+    <p>Start with the parameters that produced the displayed image. Keep the same dimensions, coordinates, presentation, date and overview options. Change the operation to <code>GetFeatureInfo</code>. Use zero-based image pixels from the upper left. A tiled client must locate the clicked tile before computing I and J.</p>
+    <table>
+      <thead><tr><th>Request</th><th>Required information in addition to the map or tile context</th></tr></thead>
+      <tbody>
+        <tr><td>WMS 1.3.0</td><td><code>QUERY_LAYERS</code>, <code>I</code>, <code>J</code>, <code>INFO_FORMAT</code></td></tr>
+        <tr><td>WMS 1.1.1</td><td><code>QUERY_LAYERS</code>, <code>X</code>, <code>Y</code>, <code>INFO_FORMAT</code></td></tr>
+        <tr><td>WMTS 1.0.0</td><td><code>I</code>, <code>J</code> from 0 to 255 and <code>INFOFORMAT</code> without the underscore</td></tr>
+      </tbody>
+    </table>
+    <p>Choose <code>application/json</code>, <code>text/html</code>, <code>text/plain</code> or <code>application/vnd.ogc.gml</code>. <code>FEATURE_COUNT</code> allows 1–50 per layer and defaults to 1. <code>BUFFER</code> is a radius of 0–32 image pixels and defaults to 8. Both are WMTS extensions here. The viewer requests 16 matches within 18 pixels.</p>
+    <p>JSON carries the query position, warnings and matching features. Point matches carry coordinates. Lines and areas return null geometry with a <code>geometry_type</code> property. Use Features for complete shapes. An empty feature list is a successful response. Try the symbol anchor or check scale, date and visibility before increasing the radius.</p>
+    <p>With overview on a single S-57 layer, inspect the separate <code>cell_boxes</code> array outside rendered coverage. Each entry contains <code>id</code> and <code>scale</code>. If no box contains the pixel centre, an outline within one pixel may match. These choices ignore FEATURE_COUNT and BUFFER. They let a client implement the same <a href="#scale">chart selection</a> as the viewer.</p>
+  </section>
+
+  <section id="features">
+    <h2>Read OGC API Features</h2>
+    <p>This read-only service supplies full S-57 geometry and public attributes. Open <code>/features/</code> for the landing page. Follow the collections link and choose a collection named <code>{layer}.{class}</code>. For example <code>local.BOYLAT</code> is the set of lateral buoys. Inspect the collection’s links to find its items. The protected test layer and background places and borders are excluded.</p>
+    <table>
+      <thead><tr><th>Query parameter</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td>bbox</td><td>WGS 84 longitude first, always west, south, east, north. West greater than east crosses the date line. Six values use the horizontal test. Omitting the box can search the entire catalog.</td></tr>
+        <tr><td>nameContains</td><td>Case-insensitive literal text in OBJNAM or NOBJNM. This is a service extension. Omit to retrieve all objects of the class in the area.</td></tr>
+        <tr><td>limit</td><td>25 by default, maximum 1,000. A large geometry can shorten a page. Follow the next link even when a page is shorter than requested.</td></tr>
+        <tr><td>datetime</td><td>Valid temporal filters include the records because these geometries have no temporal dimension. Viewing dates affect portrayal and picking separately.</td></tr>
+      </tbody>
+    </table>
+    <h3>JavaScript · locate a buoy and follow pages</h3>
+    <p>This example prints GeoJSON objects for A34. Each page is processed before moving on. For an area survey remove <code>nameContains</code> and keep the bounding box small. The ten-page stop is a limit for this demonstration.</p>
+    <pre><code data-example="features">(async () =&gt; {
+  const layer = "local";
+  const id = encodeURIComponent(layer + ".BOYLAT");
+  let url = new URL("/features/collections/" + id + "/items", location);
+  url.search = new URLSearchParams({
+    bbox: "-73.710,40.600,-73.665,40.625", nameContains: "A34", limit: 25
+  });
+  for (let page = 1; page &lt;= 10; page++) {
+    if (url.origin !== location.origin)
+      throw Error("Check the advertised public URL before following links");
+    const res = await fetch(url, {headers: {Accept: "application/geo+json"}});
+    if (!res.ok) throw Error(res.status + " " + await res.text());
+    const data = await res.json();
+    console.log("Page", page, data.features.length, data.features);
+    const next = data.links.find(link =&gt; link.rel === "next");
+    if (!next) return;
+    url = new URL(next.href, res.url);
+  }
+  console.warn("More pages available", url.href);
+})().catch(console.error);</code></pre>
+    <p>Inspect <code>geometry</code> for points, lines or polygons and <code>properties</code> for the source cell, edition, update, compilation scale and attributes. GeoJSON coordinates use longitude, latitude. A multipart record can yield several decoded parts with their own IDs. Keep the delivery revision with an export. Restart pagination after a delivery change because IDs depend on cell version.</p>
+    <p>For a quick schema check from a workstation with GDAL’s OAPIF driver, use a read-only inspection.</p>
+    <pre><code>ogrinfo -ro OAPIF:http://127.0.0.1:8080/features/ local.BOYLAT -so</code></pre>
+  </section>
+
+  <section id="portrayal">
+    <h2>Set display parameters</h2>
+    <p>For reproducible views read <code>/presentation</code>. It contains the default profile, complete named profiles, supported fields and values, groups, classes and colours. The following <code>ENC_</code> parameters are RustMapServer extensions to WMS and WMTS. Use them on both the image and the matching pick request.</p>
+    <ol>
+      <li>Choose <code>day</code>, <code>dusk</code> or <code>night</code> with STYLES or STYLE. An empty style or <code>default</code> selects day.</li>
+      <li>Choose <code>ENC_PROFILE=standard</code> or an available named profile. Omitting it selects the configured default. Alternatively put a profile name in the style slot for a day view. Using both profile selectors is invalid.</li>
+      <li>Override a field with <code>ENC_</code> and its uppercase YAML key. For example <code>depth_units: feet</code> becomes <code>ENC_DEPTH_UNITS=feet</code>. Overrides apply to all requested layers. Encode lists as comma-separated values. Use an empty value to clear a list or date.</li>
+    </ol>
+    <p>To reproduce a four-shade inspection, add these pairs to the JavaScript request object before constructing URLSearchParams. The thresholds remain in metres even when labels use feet.</p>
+    <pre><code>ENC_PROFILE: "standard",
+ENC_DEPTH_UNITS: "feet", ENC_DEPTH_SHADES: 4,
+ENC_SHALLOW_CONTOUR: 2, ENC_SAFETY_CONTOUR: 8,
+ENC_SAFETY_DEPTH: 7, ENC_DEEP_CONTOUR: 20,
+ENC_SHOW_GROUPS: "soundings,depth_contours",
+ENC_TEXT: "important"</code></pre>
+    <h3>Chart fields by task</h3>
+    <table>
+      <thead><tr><th>YAML field</th><th>Values or effect</th></tr></thead>
+      <tbody>
+        <tr><td><code>display</code>, <code>show_groups</code>, <code>hide_groups</code>, <code>show_classes</code>, <code>hide_classes</code></td><td>Start with standard or all. Override groups then individual codes. A value cannot be shown and hidden at once. Base objects, the selected safety contour and qualifying isolated dangers have priority.</td></tr>
+        <tr><td><code>depth_units</code>, <code>depth_shades</code></td><td>metres, feet or fathoms. Choose 2 or 4 shades. One foot is 0.3048 m and one fathom is 1.8288 m.</td></tr>
+        <tr><td><code>shallow_contour</code>, <code>safety_contour</code>, <code>deep_contour</code>, <code>safety_depth</code></td><td>Finite numbers from 0 to 40,000 m. For four shades the first three must be nondecreasing. The fourth independently controls sounding emphasis.</td></tr>
+        <tr><td><code>contour_labels</code>, <code>shallow_pattern</code>, <code>shallow_dangers</code></td><td>Choose none, safety or all for labels. The other two are switches for patterned shading and additional danger symbols.</td></tr>
+        <tr><td><code>text</code>, <code>text_groups</code>, <code>national_names</code></td><td>none, important, all or custom. In custom mode specify groups such as names, aids and lights. Enable national_names to prefer NOBJNM.</td></tr>
+        <tr><td><code>point_symbols</code>, <code>boundaries</code>, <code>full_sectors</code>, <code>unknown_objects</code></td><td>simplified or paper, plain or symbolized. The switches extend light sectors and enable fallback symbols respectively.</td></tr>
+        <tr><td><code>scamin</code>, <code>quality</code>, <code>low_accuracy</code>, <code>coverage</code>, <code>overscale</code></td><td>Minimum display scale filtering, survey quality, positional accuracy marks, coverage outlines and overscale pattern switches.</td></tr>
+        <tr><td><code>highlight_info</code>, <code>highlight_documents</code>, <code>highlight_dates</code>, <code>update_review</code></td><td>Switches for supplementary information, document references, date-dependent objects and the last correction.</td></tr>
+        <tr><td><code>date</code>, <code>end_date</code></td><td>YYYY-MM-DD. Omit both for today in UTC. An end requires a start and includes the last day. Pin the same day on all tile requests to avoid a midnight change.</td></tr>
+      </tbody>
+    </table>
+    <h3 id="world-client">JavaScript · request the independent world map</h3>
+    <p>Use WMS <code>LAYERS=basemap</code> or WMTS <code>LAYER=basemap</code> directly. The example discovers the published ID from the directory and adds a WMS image of the Channel Islands and, when available, a WMTS tile covering the world. It hides city names when the source supports that option. The layer supports day, dusk and night. It has no GetFeatureInfo or feature collections.</p>
+    <pre><code data-example="basemap">(async () =&gt; {
+  const response = await fetch("/layers");
+  if (!response.ok) throw Error(await response.text());
+  const site = await response.json();
+  const base = site.layers.find(layer =&gt; layer.kind === "Basemap");
+  if (!base) return console.info("No independent world map published");
+  async function show(service, params) {
+    const query = new URLSearchParams({
+      SERVICE: service, FORMAT: "image/png", ...params
+    });
+    if (base.overview.divisions) query.set("ENC_OVERVIEW_CITIES", "false");
+    const image = new Image();
+    image.alt = base.title + " · " + service;
+    image.style.maxWidth = "100%";
+    image.src = "/" + service.toLowerCase() + "?" + query;
+    await image.decode();
+    document.body.prepend(image);
+  }
+  await show("WMS", {
+    VERSION: "1.3.0", REQUEST: "GetMap", LAYERS: base.id, STYLES: "day",
+    CRS: "CRS:84", BBOX: "-3.5,49,-1.5,49.9", WIDTH: 720, HEIGHT: 500
+  });
+  if (site.wmts) await show("WMTS", {
+    VERSION: "1.0.0", REQUEST: "GetTile", LAYER: base.id, STYLE: "day",
+    TILEMATRIXSET: "WebMercatorQuad", TILEMATRIX: 0, TILECOL: 0, TILEROW: 0
+  });
+  document.body.scrollIntoView();
+})().catch(console.error);</code></pre>
+    <h3>Combine charts and the background</h3>
+    <p>In WMS use <code>LAYERS=basemap,local&amp;STYLES=day,day</code> to draw charts over land and sea. WMS paints in request order. Reversing the list hides the charts under the opaque basemap. Set <code>QUERY_LAYERS=local</code> for chart inspection. WMTS takes one layer per request. Stack separate tiles in your client or use the chart layer’s overview option.</p>
+    <p>For an S-57 layer with <code>layer.overview</code> in <code>/cells/local</code>, add <code>ENC_OVERVIEW=true</code> to apply the chart scale limit and draw out-of-scale boxes. The server supplies the background automatically if you omit the explicit basemap layer. The standalone map alone always has zero chart boxes.</p>
+    <pre><code>ENC_OVERVIEW=true
+ENC_OVERVIEW_LAND_BORDERS=true
+ENC_OVERVIEW_MARITIME_BORDERS=true
+ENC_OVERVIEW_COUNTRY_NAMES=false
+ENC_OVERVIEW_CITIES=false</code></pre>
+    <p>Use one key per query parameter. A package with Divisions enables all four overlays by default. Their switches work directly when the basemap is listed explicitly. For chart-only requests also send <code>ENC_OVERVIEW=true</code>. Use <code>true</code>, <code>false</code>, <code>1</code> or <code>0</code>. The switches belong to map requests and stay separate from chart profiles.</p>
+  </section>
+
+  <section id="help">
+    <p class="eyebrow">Reference</p>
+    <h2>Troubleshooting</h2>
+    <p>Start with one known cell in the built-in viewer. Compare with the same area, scale and profile in the client. Make a note of the first point where the results differ.</p>
+    <table>
+      <thead><tr><th>Symptom</th><th>What to check first</th></tr></thead>
+      <tbody>
+        <tr><td>The server exits during startup</td><td>Read the first error in the logs. Check YAML indentation, unknown keys, duplicate sources, permissions on parent directories and gaps in numbered updates. Remove optional blocks for files you do not supply.</td></tr>
+        <tr><td>Blank map or only rectangles</td><td>Check axis order, bounds and layer ID. Select a cell or click its box. Zoom in until the compilation scale allows chart drawing. A rectangular extent can contain uncovered water.</td></tr>
+        <tr><td>One object is missing</td><td>Restore standard display, enable the object group and inspect its location. Compare the installed update, SCAMIN, date and coverage. Use Search objects to distinguish hidden objects from absent data.</td></tr>
+        <tr><td>No outer limits or labels</td><td>Check <code>overview.divisions</code>, the switches and package report. Outer limits begin at Z5. Country names stop after Z6. Chart coverage and label collisions can hide background features.</td></tr>
+        <tr><td>Different depths in two views</td><td>Compare the source cell and update at the exact position, units, safety depth and selected contour. Different cells can choose different available contours for one request.</td></tr>
+        <tr><td>HTTP 400 or XML instead of a PNG</td><td>Read the service exception body. Check missing keys, duplicate parameters, CRS, matrix set, invalid threshold order and unknown ENC_ options. Start from the smallest working example.</td></tr>
+        <tr><td>HTTP 404 on service or manual</td><td>Check the public path, proxy routes and running build. Use YAML mode. Check server.wmts and server.features for optional endpoints. A saved HTML file cannot serve API requests.</td></tr>
+        <tr><td>HTTP 503</td><td>Check liveness and readiness, then startup logs and worker pressure. Wait for Retry-After. Reduce simultaneous queries, especially unbounded feature requests.</td></tr>
+        <tr><td>Wrong host in a next link</td><td>Set the browser-facing public URL, restart and recheck capabilities and collection links. Start the query again.</td></tr>
+        <tr><td>Chart delivery changed</td><td>Reload the viewer after maintenance. Check that all replicas report one revision. Restart any paginated export.</td></tr>
+      </tbody>
+    </table>
+    <p>For a support report include the time, revision, request ID, layer, cell edition and update, zoom or bounds, profile, service and a small reproducible request. Remove credentials and any chart information that the recipient may not receive.</p>
+  </section>
+
+  <section id="glossary">
+    <h2>Terms and credits</h2>
+    <dl>
+      <dt>ENC and S-57</dt><dd>An electronic navigational chart is structured chart data. S-57 is the exchange standard used by the ordinary chart sources here.</dd>
+      <dt>Cell, edition and update</dt><dd>A cell is a separately identified chart unit. Its edition identifies a base release. The update number tracks the corrections applied to it.</dd>
+      <dt>Coverage and bounding box</dt><dd>Coverage is the area where chart data applies after exclusions. A bounding box is a rectangle around it and can contain gaps.</dd>
+      <dt>CRS and EPSG</dt><dd>A coordinate reference system defines how numbers locate a position. EPSG:4326 is geographic WGS 84. EPSG:3857 is projected Web Mercator.</dd>
+      <dt>Portrayal and feature</dt><dd>A feature is a chart record with geometry and attributes. Portrayal determines which symbols, colours and text represent it at a chosen scale.</dd>
+      <dt>WMS, WMTS and GeoJSON</dt><dd>Web Map Service composes a requested image. Web Map Tile Service provides fixed-grid tiles. GeoJSON encodes vector features in JSON.</dd>
+      <dt>GeoPackage</dt><dd>A portable SQLite database. The world file uses R-tree spatial indexes to find features in the current view at several levels of detail. Chart object search runs separately and needs no SQLite full-text extension.</dd>
+    </dl>
+    <p>The chart illustrations use NOAA electronic navigational chart data for onshore demonstration. The world background uses Overture Maps · © OpenStreetMap contributors (ODbL). Additional Divisions sources include geoBoundaries, Esri Community Maps contributors and Land Information New Zealand (CC BY 4.0). Retain the appropriate credits for your own data delivery.</p>
+    <p>The runtime includes software and portrayal notices under <code>/usr/share/doc/enc-server/</code>. Keep this manual with the server build that supplied it. The examples illustrate display and data access only. <b>Not for navigation.</b></p>
+    <a class="back" href="#top">↑ Back to the start</a>
+  </section>
+</main>
+</div>
+<script src="manual.js"></script>
+</body>
+</html>

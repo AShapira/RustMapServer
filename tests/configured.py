@@ -295,12 +295,15 @@ s63_sample:
 
     def check_ui(base, search=False):
         if args.browser:
+            from manual import exercise_browser
             from viewer import exercise, exercise_presentation, exercise_search, exercise_stats, sync_playwright
             with sync_playwright() as runtime:
                 browser = runtime.chromium.launch()
                 page = browser.new_page()
                 exercise(page, base + "/")
                 if search:
+                    if json.loads(fetch(base, "layers"))["wmts"]:
+                        exercise_browser(browser, base, "listed")
                     exercise_stats(page, base + "/")
                     exercise_search(page, base + "/")
                     exercise_presentation(page, base + "/")

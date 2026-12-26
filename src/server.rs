@@ -84,7 +84,10 @@ impl Options {
                 .config
                 .as_deref()
                 .into_iter()
-                .chain((!config.sources.is_empty()).then_some(config.charts_root.as_path()))
+                .chain(
+                    (!config.sources.is_empty() || config.overview.is_some())
+                        .then_some(config.charts_root.as_path()),
+                )
                 .collect();
         }
         [&self.charts, &self.s63_test, &self.access]
@@ -128,7 +131,7 @@ impl Holdings {
             } else {
                 None
             };
-            if registry.layers.is_empty() && test.is_none() {
+            if registry.layers.is_empty() && test.is_none() && basemap.is_none() {
                 return Err("No chart sources available".into());
             }
             return Ok(Self {
@@ -194,6 +197,7 @@ impl Holdings {
                 layers.push(Layer {
                     name: id,
                     title: &layer.title,
+                    basemap: false,
                     queryable: true,
                     bounds,
                 });
@@ -205,12 +209,27 @@ impl Holdings {
                 {
                     layers.push(Layer {
                         name: ogc::TEST,
+                        basemap: false,
                         queryable: grant.feature_info,
                         title: "IHO S-63 test charts",
                         bounds,
                     });
                 }
             }
+        }
+        if let Some(base) = self
+            .basemap
+            .as_ref()
+            .filter(|b| b.config.standalone.enabled)
+        {
+            let layer = &base.config.standalone;
+            layers.push(Layer {
+                name: &layer.id,
+                title: &layer.title,
+                queryable: false,
+                basemap: true,
+                bounds: base.bounds(tile),
+            });
         }
         layers
     }
@@ -350,7 +369,8 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
         grant.cells.clear();
     }
     let layers = snapshot.holdings.layers(&grant, tile);
-    match ogc::operation(&query, version, &rt.presentation) {
+    let basemap = layers.iter().find(|l| l.basemap).map(|l| l.name);
+    match ogc::operation(&query, version, &rt.presentation, basemap) {
         Err(e) => ogc_error(version, e),
         Ok(Operation::Capabilities) => {
             let content_type = if version == Version::Wms111 {
@@ -414,13 +434,14 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
             let content_type = info.as_ref().map_or("image/png", |q| q.format);
             let protected = requested.iter().any(|(name, _)| name == ogc::TEST);
             let style = &requested[0].1;
-            if style.overview
-                && (protected
-                    || snapshot
-                        .holdings
-                        .basemap
-                        .as_ref()
-                        .is_none_or(|base| style.divisions.is_some() && !base.has_divisions()))
+            let background = style.overview || requested.iter().any(|(_, s)| s.basemap);
+            let base = snapshot
+                .holdings
+                .basemap
+                .as_ref()
+                .filter(|_| background && !protected);
+            if (background && base.is_none())
+                || (style.divisions.is_some() && base.is_none_or(|b| !b.has_divisions()))
             {
                 return ogc_error(
                     version,
@@ -446,15 +467,21 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                 let rt = rt.clone();
                 tokio::task::spawn_blocking(move || {
                     let _slot = slot;
-                    let catalog = holdings.plain(&requested[0].0)?;
-                    let generation = if requested[0].1.overview {
+                    let (name, style) = &requested[0];
+                    let generation = if style.basemap {
                         cache::key(&[
-                            &catalog.generation,
+                            b"standalone basemap",
                             &holdings.basemap.as_ref().unwrap().fingerprint,
-                            &requested[0].1.divisions.unwrap_or_default().key(),
+                            &style.divisions.unwrap_or_default().key(),
+                        ])
+                    } else if style.overview {
+                        cache::key(&[
+                            &holdings.plain(name)?.generation,
+                            &holdings.basemap.as_ref().unwrap().fingerprint,
+                            &style.divisions.unwrap_or_default().key(),
                         ])
                     } else {
-                        catalog.generation
+                        holdings.plain(name)?.generation
                     };
                     crate::tiles::render(
                         &generation,
@@ -462,8 +489,10 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                         &map,
                         rt.groups.as_ref(),
                         rt.storage.store(cache::Part::Tiles).filter(|_| {
-                            rt.presentation
-                                .cacheable(&map.settings, chrono::Utc::now().date_naive())
+                            style.basemap
+                                || rt
+                                    .presentation
+                                    .cacheable(&map.settings, chrono::Utc::now().date_naive())
                         }),
                         |expanded| {
                             // This closure runs on the blocking pool, once per metatile miss.
@@ -738,9 +767,19 @@ fn picture(
     let mut embedded = Vec::new();
     let warnings = viewport_warnings.unwrap_or(&mut embedded);
     let mut canvas = render::Canvas::new(map)?;
-    let overview = holdings.basemap.as_ref().filter(|_| layers[0].1.overview);
+    // The basemap is opaque. Only charts above its last explicit occurrence
+    // can contribute pixels. An implicit overview sits behind all charts.
+    let explicit = layers.iter().rposition(|(_, style)| style.basemap);
+    let style = &layers[explicit.unwrap_or(0)].1;
+    let layers = explicit.map_or(layers, |i| &layers[i + 1..]);
+    let overview = holdings.basemap.as_ref().filter(|_| style.overview);
+    if explicit.is_some() || style.overview {
+        let base = holdings.basemap.as_ref().ok_or("Missing basemap")?;
+        let mut view = map.clone();
+        view.palette = style.palette;
+        canvas.basemap(&view, base, style.divisions.unwrap_or_default())?;
+    }
     if let Some(base) = overview {
-        canvas.basemap(map, base, layers[0].1.divisions.unwrap_or_default())?;
         // Paint under every eligible chart, including charts of other requested layers.
         for (name, _) in layers {
             canvas.cell_boxes(

@@ -1,5 +1,6 @@
 """Select, generalize and project the optional Overture Divisions overlay."""
 import math
+from collections import defaultdict
 
 import numpy as np
 import pyarrow as pa
@@ -13,7 +14,8 @@ CITY_TIERS = ((2, 97, 8_000_000), (3, 93, 3_000_000), (4, 88, 1_000_000),
               (5, 85, 500_000), (6, 80, 250_000))
 CAPITAL_OF = {"country", "dependency"}
 WEB_LATITUDE = math.degrees(math.atan(math.sinh(math.pi)))
-BORDER_FIELDS = ["id", "geometry", "subtype", "class", "is_disputed", "perspectives"]
+BORDER_FIELDS = ["id", "geometry", "subtype", "class", "is_disputed", "perspectives", "division_ids"]
+AREA_FIELDS = ["id", "division_id", "geometry", "subtype", "is_land", "is_territorial"]
 PLACE_FIELDS = ["id", "geometry", "subtype", "class", "names.primary", "names.common",
                 "wikidata", "population", "cartography.prominence", "capital_of_divisions",
                 "country", "perspectives"]
@@ -34,6 +36,7 @@ def places(batches, perspective):
     """Filter columnar batches before materializing strings from millions of settlements."""
     chosen = {}
     codes = set()
+    territories = set()
     for batch in batches("division", PLACE_FIELDS):
         kind = batch["subtype"]
         keep = pc.or_kleene(pc.is_in(kind, value_set=pa.array(sorted(CAPITAL_OF))),
@@ -46,6 +49,8 @@ def places(batches, perspective):
                 codes.add(row.get("country"))
             if not visible(row.get("perspectives"), perspective):
                 continue
+            if row["subtype"] in CAPITAL_OF:
+                territories.add(row["id"])
             names = row["names"] or {}
             name = (dict(names.get("common") or []).get("en") or names.get("primary") or "").strip()
             if not name:
@@ -81,7 +86,7 @@ def places(batches, perspective):
     if perspective and perspective not in codes:
         raise ValueError(f"Unknown perspective {perspective} in this Overture release")
     return {layer: [record for (kind, _), (_, record) in sorted(chosen.items()) if kind == layer]
-            for layer in ("cities", "countries")}
+            for layer in ("cities", "countries")}, territories
 
 
 def lines(geom):
@@ -106,35 +111,106 @@ def split_seam(line):
         yield from lines(sh.transform(part, lambda xy: xy - [360*k, 0]))
 
 
-def borders(batches, levels, perspective):
-    result = {"borders_" + name: [] for name in levels}
+def outer_limits(batches, territories, shared):
+    """Retain only the open-water portions of each territorial outline."""
+    land, water = {}, {}
+    for batch in batches("division_area", AREA_FIELDS):
+        keep = pc.is_in(batch["division_id"], value_set=pa.array(sorted(territories)))
+        for row in batch.filter(keep).to_pylist():
+            if row["subtype"] not in CAPITAL_OF or bool(row["is_land"]) == bool(row["is_territorial"]):
+                continue
+            target = land if row["is_land"] else water
+            if row["division_id"] in target:
+                raise ValueError(f"Duplicate division area for {row['division_id']}")
+            target[row["division_id"]] = row
+
+    # Overture cuts polygons at the antimeridian. The cut itself is not a limit.
+    seam = sh.MultiLineString([[(x, -90), (x, 90)] for x in (-180, 180)])
+    limits = []
+    for key, area in sorted(water.items()):
+        if key not in land:
+            raise ValueError(f"Missing land area for territorial division {key}")
+        extent = sh.from_wkb(area["geometry"])
+        dry = sh.from_wkb(land[key]["geometry"])
+        for geom in (extent, dry):
+            if geom.geom_type not in ("Polygon", "MultiPolygon") or geom.is_empty or not geom.is_valid:
+                raise ValueError(f"Invalid division area for {key}")
+        rings = []
+        for polygon in sh.get_parts(extent):
+            # A pole-spanning world rectangle (Antarctica) is an administrative
+            # envelope. Its parallel and projection cutoff are not sea limits.
+            west, _, east, _ = polygon.bounds
+            if east - west == 360 and polygon.area >= .999 * polygon.envelope.area:
+                continue
+            xy = sh.get_coordinates(polygon.exterior)
+            # Some split edges (e.g. Fiji) deviate from 180° by one source
+            # coordinate unit. Snap these before subtracting the seam.
+            edge = np.abs(xy[:, 0]) >= 179.9999999
+            xy[edge, 0] = np.copysign(180., xy[edge, 0])
+            rings.extend(split_seam(sh.LineString(xy)))
+        if not rings:
+            continue
+        outline = sh.MultiLineString(rings)
+        # Remove the exact unsimplified edges before generalization. Include
+        # hidden variants so a perspective cannot reintroduce them as dashes.
+        if key in shared:
+            outline = outline.difference(sh.MultiLineString(shared[key]))
+        remaining = sh.line_merge(outline.difference(dry).difference(seam))
+        if not remaining.is_empty:
+            limits.append((area["id"], remaining))
+
+    # Some adjacent areas share segments with no division_boundary record.
+    # Assign these just once, deterministically, regardless of partition order.
+    index = sh.STRtree([geom for _, geom in limits])
+    for i, (source, geom) in enumerate(limits):
+        for j in sorted(index.query(geom, predicate="intersects")):
+            if j < i:
+                geom = geom.difference(limits[j][1])
+        yield source, sh.line_merge(geom), True, False, True
+
+
+def boundaries(batches, perspective, territories):
+    shared = defaultdict(list)
     for batch in batches("division_boundary", BORDER_FIELDS):
         for row in batch.filter(pc.equal(batch["subtype"], "country")).to_pylist():
             rule = row.get("perspectives")
-            if row["class"] not in ("land", "maritime") or not visible(rule, perspective):
+            if row["class"] not in ("land", "maritime"):
                 continue
-            disputed = bool(row.get("is_disputed") or rule) and not (
-                rule and perspective and rule["mode"] == "accepted_by")
             geom = sh.from_wkb(row["geometry"])
             if geom.geom_type not in ("LineString", "MultiLineString") or not geom.is_valid:
                 raise ValueError(f"Invalid country boundary {row['id']}")
-            for line in lines(geom):
-                for part in split_seam(line):
-                    for level, (_, tolerance) in levels.items():
-                        simple = part.simplify(tolerance, preserve_topology=False) if tolerance else part
-                        # GEOS can reduce a closed enclave to two identical
-                        # endpoints. It has no visible line at this level.
-                        if not simple.length:
-                            continue
-                        # Bound the amount of linework a close-up R-tree hit must decode.
-                        xy = sh.get_coordinates(simple)
-                        for i in range(0, len(xy)-1, 512):
-                            segment = sh.MultiLineString([xy[i:i+513]])
-                            if not segment.length:
-                                continue
-                            result["borders_" + level].append(dict(
-                                source_id=row["id"], maritime=int(row["class"] == "maritime"),
-                                disputed=int(disputed), geom=segment.wkb))
+            parts = [part for line in lines(geom) for part in split_seam(line)]
+            for key in row["division_ids"]:
+                shared[key].extend(parts)
+            if visible(rule, perspective):
+                disputed = bool(row.get("is_disputed") or rule) and not (
+                    rule and perspective and rule["mode"] == "accepted_by")
+                yield row["id"], sh.MultiLineString(parts), row["class"] == "maritime", disputed, False
+    yield from outer_limits(batches, territories, shared)
+
+
+def borders(batches, levels, perspective, territories):
+    result = {"borders_" + name: [] for name in levels}
+    for source, geom, maritime, disputed, outer in boundaries(batches, perspective, territories):
+        for part in lines(geom):
+            west, _, east, _ = part.bounds
+            for level, (_, tolerance) in levels.items():
+                # Keep a bend in small arcs that leave and rejoin the date line.
+                if outer and (west == -180 or east == 180) and east > west:
+                    tolerance = min(tolerance, (east - west) / 2)
+                simple = part.simplify(tolerance, preserve_topology=False) if tolerance else part
+                # GEOS can reduce a closed enclave to two identical endpoints.
+                if not simple.length:
+                    continue
+                # Bound the amount of linework a close-up R-tree hit must decode.
+                xy = sh.get_coordinates(simple)
+                for i in range(0, len(xy)-1, 512):
+                    segment = sh.MultiLineString([xy[i:i+513]])
+                    if not segment.length:
+                        continue
+                    result["borders_" + level].append(dict(
+                        source_id=source, maritime=int(maritime), disputed=int(disputed),
+                        outer_limit=int(outer), geom=segment.wkb))
     return result
 
 
@@ -174,12 +250,14 @@ def write(path, layer, table, source_crs, crs):
     if layer.startswith("borders_"):
         stats.update(maritime_rows=int(pc.sum(table["maritime"]).as_py()),
                      disputed_rows=int(pc.sum(table["disputed"]).as_py()))
+        if "outer_limit" in table.column_names:
+            stats["outer_limit_rows"] = int(pc.sum(table["outer_limit"]).as_py())
     return stats
 
 
 def build(path, batches, args):
-    rows = places(batches, args.perspective)
-    rows.update(borders(batches, args.levels, args.perspective))
+    rows, territories = places(batches, args.perspective)
+    rows.update(borders(batches, args.levels, args.perspective, territories))
     stats = {}
     for layer, records in rows.items():
         if not records:

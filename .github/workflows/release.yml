@@ -37,7 +37,9 @@ jobs:
           cargo test --locked --release
       - name: Check image readiness and bundled chart graphics
         run: |
+          /usr/bin/python3 tests/manual.py
           /usr/bin/python3 tests/test_image_http.py
+          /usr/bin/python3 tests/test_scan_image.py
           /usr/bin/python3 -m venv "$RUNNER_TEMP/styles"
           "$RUNNER_TEMP/styles/bin/python" -m pip install --only-binary=:all: Pillow==13.0.0
           "$RUNNER_TEMP/styles/bin/python" tests/style_library.py

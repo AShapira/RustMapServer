@@ -51,6 +51,11 @@ def check():
     harbor = render([], "config.presentation.profiles.harbor.depth_shades=4")
     assert harbor["config"]["presentation"]["profiles"]["harbor"]["depth_shades"] == 4
     render([], "config.presentation.profiles.harbor.depth_shades=3", reject="depth_shades")
+    world = render([], "config.sources.local=null", "config.overview.coastline=world.gpkg",
+                   "config.overview.standalone.id=earth", "config.overview.standalone.title=Land and sea")
+    assert not world["config"]["sources"]
+    assert world["config"]["overview"]["standalone"] == {"id": "earth", "title": "Land and sea"}
+    render([], "config.overview.coastline=world.gpkg", "config.overview.standalone.id=bad/id", reject="id")
     prod = render(PROD)
     assert prod["config"]["server"]["features"] is True
     assert render(PROD, "config.server.features=false")["config"]["server"]["features"] is False

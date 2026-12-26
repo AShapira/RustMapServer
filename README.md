@@ -4,6 +4,15 @@ RustMapServer lets GIS teams view, search and inspect S-57 electronic navigation
 
 **For onshore use only.** RustMapServer is not an Electronic Chart Display and Information System (ECDIS). Do not use it for navigation.
 
+## Offline manual
+
+The 0.7.0 image includes the [illustrated manual](viewer/manual/index.html).
+Choose **Manual** in the layer directory or viewer, or visit [the local manual](http://127.0.0.1:8080/manual/).
+It covers chart review, the Overture basemap, deployment and JavaScript clients for WMS, WMTS and OGC API Features.
+Choose **Save offline** for a single HTML file with embedded illustrations, or **Print / PDF** for paper.
+Without a running server, open `viewer/manual/index.html` or copy the entire
+`/usr/share/doc/enc-server/manual/` directory out of the image and open `index.html`.
+
 ## Run locally
 
 Use Podman on Linux amd64. Extract your S-57 charts into `./charts`, keeping each `.000` base cell with its numbered updates. The container needs read access as UID 65532. S-63 support is limited to [IHO test data](docs/deployment.md#optional-iho-test-51).
@@ -12,7 +21,7 @@ Use Podman on Linux amd64. Extract your S-57 charts into `./charts`, keeping eac
 podman volume create --ignore --uid 65532 --gid 65532 rustmap-cache
 podman run --rm --read-only -p 127.0.0.1:8080:8080 \
   -v "$PWD/charts:/charts:ro" -v rustmap-cache:/cache \
-  ghcr.io/ashapira/rustmapserver:0.6.0
+  ghcr.io/ashapira/rustmapserver:0.7.0
 ```
 
 Open [the layer directory](http://127.0.0.1:8080/) and select **Open viewer** for **Local charts**. Click the map to inspect an object. Use **Chart settings** to show soundings, change depth units or adjust the display. Press Ctrl+C in the terminal to stop the server.

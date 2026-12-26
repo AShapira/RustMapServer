@@ -151,7 +151,9 @@ pub(super) fn routes(
     let mut list = Vec::new();
     let mut cells = std::collections::BTreeMap::new();
     for layer in h.layers(&h.public_grant(), false) {
-        let mut entries: Vec<Value> = if layer.name == ogc::TEST {
+        let mut entries: Vec<Value> = if layer.basemap {
+            Vec::new()
+        } else if layer.name == ogc::TEST {
             let test = h.test.as_ref().ok_or("Missing test data")?;
             test.ids()
                 .map(|id| test.decode(id).map(|c| sample_info(&c)))
@@ -168,7 +170,9 @@ pub(super) fn routes(
                 std::cmp::Reverse(c["scale"].as_u64()),
             )
         });
-        let kind = if layer.name == ogc::TEST {
+        let kind = if layer.basemap {
+            "Basemap"
+        } else if layer.name == ogc::TEST {
             "S-63 test"
         } else {
             let source = &opts.file.as_ref().unwrap().sources[layer.name];
@@ -181,7 +185,7 @@ pub(super) fn routes(
             }
         };
         let mut summary = json!({"id":layer.name,"title":layer.title,"bounds":layer.bounds,"count":entries.len(),"kind":kind,
-            "features":features && layer.name != ogc::TEST});
+            "features":features && !layer.basemap && layer.name != ogc::TEST});
         if let Some(base) = h.basemap.as_ref().filter(|_| layer.name != ogc::TEST) {
             summary["overview"] = json!({"attribution":base.config.attribution, "scale_multiplier":base.config.scale_multiplier,
                                          "divisions":base.has_divisions()});
@@ -217,6 +221,57 @@ pub(super) fn routes(
     router = router
         .route("/", asset(include_str!("../../viewer/index.html"), HTML))
         .route("/viewer", get(viewer))
+        .route(
+            "/manual",
+            get(|| async { axum::response::Redirect::permanent("./manual/") }),
+        )
+        .route(
+            "/manual/",
+            asset(include_str!("../../viewer/manual/index.html"), HTML),
+        )
+        .route(
+            "/manual/index.html",
+            asset(include_str!("../../viewer/manual/index.html"), HTML),
+        )
+        .route(
+            "/manual/manual.css",
+            asset(include_str!("../../viewer/manual/manual.css"), "text/css"),
+        )
+        .route(
+            "/manual/manual.js",
+            asset(
+                include_str!("../../viewer/manual/manual.js"),
+                "text/javascript",
+            ),
+        )
+        .route(
+            "/manual/chart.jpg",
+            asset(
+                include_bytes!("../../viewer/manual/chart.jpg").as_slice(),
+                "image/jpeg",
+            ),
+        )
+        .route(
+            "/manual/search.jpg",
+            asset(
+                include_bytes!("../../viewer/manual/search.jpg").as_slice(),
+                "image/jpeg",
+            ),
+        )
+        .route(
+            "/manual/settings.jpg",
+            asset(
+                include_bytes!("../../viewer/manual/settings.jpg").as_slice(),
+                "image/jpeg",
+            ),
+        )
+        .route(
+            "/manual/waters.jpg",
+            asset(
+                include_bytes!("../../viewer/manual/waters.jpg").as_slice(),
+                "image/jpeg",
+            ),
+        )
         .route(
             "/objects.css",
             asset(include_str!("../../viewer/objects.css"), "text/css"),

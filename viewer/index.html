@@ -35,13 +35,14 @@ footer{justify-content:space-between;padding:20px 0 30px;color:#587180;font-size
 #empty{padding:28px;text-align:center}
 small{display:block;color:#81591d}
 @media(max-width:680px){main,.wrap{padding-inline:18px}.entry{grid-template-columns:1fr auto;gap:6px 12px;padding:16px}.label{display:none}.entry a{grid-area:1/2/3/3}.count{font-size:13px}.kind{font-size:13px;color:#516f7a}input{width:100%}#depth{opacity:.16;width:90%}#status{font-size:11px}}
+#manual{display:inline-flex;gap:6px;align-items:center;color:#a5e6d8;font-size:14px;text-decoration:none}#manual:hover{text-decoration:underline}
 </style>
 <header>
 <svg id="depth" aria-hidden="true" viewBox="0 0 560 480" fill="none" stroke="#59c6bf"></svg>
 <div class="wrap">
-<div class="brand"><svg width="32" height="32" viewBox="0 0 36 36" fill="none" stroke="#99e8da" stroke-width="1.6" aria-hidden="true"><circle cx="18" cy="18" r="14"/><path d="M18 0v7M0 18h7m22 0h7M18 29v7"/><path d="m24 6-2 15-10 9 2-15Z" fill="#99e8da"/><path d="m14 15 8 6-10 9Z" fill="#196371"/></svg>RustMapServer<span id="status"></span></div>
+<div class="brand"><svg width="32" height="32" viewBox="0 0 36 36" fill="none" stroke="#99e8da" stroke-width="1.6" aria-hidden="true"><circle cx="18" cy="18" r="14"/><path d="M18 0v7M0 18h7m22 0h7M18 29v7"/><path d="m24 6-2 15-10 9 2-15Z" fill="#99e8da"/><path d="m14 15 8 6-10 9Z" fill="#196371"/></svg>RustMapServer<span id="status"></span><a id="manual" href="manual/" target="_blank" rel="noopener"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M10 5Q6 2 1.5 4v12q5-2 8.5 1 3.5-3 8.5-1V4Q14 2 10 5v12"/></svg>Manual</a></div>
 <h1>Chart directory</h1>
-<p>Explore electronic navigational charts or connect your GIS client to a map service.</p>
+<p>Explore available maps and electronic navigational charts or connect your GIS client to a map service.</p>
 <nav aria-label="GetCapabilities" id="services"></nav>
 </div>
 </header>
@@ -75,6 +76,11 @@ async function load(){
  const res=await fetch('layers');
  if(!res.ok)throw Error();
  const {layers,wmts,features,warnings}=await res.json();
+ if(layers.length===1&&layers[0].kind==='Basemap'){
+  document.title='Map directory | RustMapServer';
+  document.querySelector('h1').textContent='Map directory';
+  document.querySelector('header p').textContent='Explore the world basemap or connect your GIS client to a map service.';
+ }
  $('status').textContent='●  Service ready';
  for(const text of warnings)node($('notice'),'div',text);
  const services=[['WMS','1.3.0'],['WMS','1.1.1']];
@@ -93,7 +99,7 @@ async function load(){
    node(name,'strong',l.title);node(name,'code',l.id);
    if(l.id==='enc_s63_test')node(name,'small','IHO test 5.1 only');
    node(row,'span',l.kind,'kind');
-   node(row,'span',l.count.toLocaleString()+(l.count===1?' cell':' cells'),'count');
+   node(row,'span',l.kind==='Basemap'?'—':l.count.toLocaleString()+(l.count===1?' cell':' cells'),'count');
    const link=node(row,'a','Open viewer \u2197');
    link.href='viewer?layer='+encodeURIComponent(l.id);
    link.target='_blank';
@@ -106,7 +112,8 @@ async function load(){
  }
  $('filter').oninput=show;show();
  const d=await fetch('cache').then(r=>r.json()).catch(()=>({}));
- $('disk').textContent=d.limit?'S-57 disk cache  '+Math.round(d.mib)+' / '+d.limit+' MiB':'S-57 cache in memory';
+ const name=layers.some(l=>l.kind==='Basemap')?'Map':'S-57';
+ $('disk').textContent=d.limit?name+' disk cache  '+Math.round(d.mib)+' / '+d.limit+' MiB':name+' cache in memory';
 }
 load().catch(()=>{$('empty').textContent='Could not read the chart directory. Reload to retry.'});
 </script>

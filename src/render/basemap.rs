@@ -93,6 +93,15 @@ fn border_name(land: &str) -> String {
 }
 
 impl Basemap {
+    pub fn bounds(&self, tile: bool) -> [f64; 4] {
+        let latitude = if tile || self.crs == Crs::Mercator {
+            85.05112878
+        } else {
+            90.
+        };
+        [-180., -latitude, 180., latitude]
+    }
+
     pub fn has_divisions(&self) -> bool {
         self.places.is_some()
     }
@@ -234,6 +243,18 @@ fn colors(palette: Palette) -> ([u8; 3], [u8; 3], [u8; 3]) {
     }
 }
 
+impl Map {
+    /// Equivalent WebMercatorQuad zoom, also for arbitrary WMS extents.
+    pub(super) fn overview_zoom(&self) -> i32 {
+        let span = match self.crs {
+            Crs::Geographic => 360.,
+            Crs::Mercator => 2. * crate::ogc::WEB_EDGE,
+        };
+        let world = span / (self.bbox[2] - self.bbox[0]) * f64::from(self.width);
+        ((world / 256.).log2() + 1e-7).floor() as i32
+    }
+}
+
 impl Canvas {
     pub fn basemap(&mut self, map: &Map, base: &Basemap, options: Divisions) -> Result<(), String> {
         // Use one generalization level across all rows at a Mercator zoom.
@@ -285,6 +306,8 @@ impl Canvas {
         drop(mask);
         if let Some(places) = &base.places {
             if options.land || options.maritime {
+                let mut borders = Vec::new();
+                let show_limits = map.overview_zoom() >= 5;
                 base.visit(map, &border_name(name), |feature, shift| {
                     let flag = |field: &str| {
                         feature
@@ -295,24 +318,35 @@ impl Canvas {
                             .ok_or_else(|| format!("Missing border {field}"))
                     };
                     let maritime = flag("maritime")?;
-                    if !(if maritime {
-                        options.maritime
-                    } else {
-                        options.land
-                    }) {
+                    if (maritime && !options.maritime) || (!maritime && !options.land) {
                         return Ok(());
                     }
+                    // Packages with only shared borders have no outer_limit column.
+                    if maritime
+                        && !show_limits
+                        && feature.field_index("outer_limit").is_ok()
+                        && flag("outer_limit")?
+                    {
+                        return Ok(());
+                    }
+                    let id = feature.fid().ok_or("Missing border feature ID")?;
                     let disputed = flag("disputed")?;
                     let geom = feature.geometry().ok_or("Missing border geometry")?;
                     chart::flatten(geom, &mut |g| {
                         if let Geometry::Line(line) = g {
-                            let pixels = line.into_iter().map(|[x, y]| {
-                                map.to_pixel(base.crs.convert([x + shift, y], map.crs))
-                            });
-                            self.border(map, pixels, maritime, disputed);
+                            borders.push((id, shift, line, maritime, disputed));
                         }
                     })
                 })?;
+                // The R-tree visitation order changes with the query window
+                // and index contents. Keep alpha blending stable at junctions.
+                borders.sort_by_key(|b| b.0);
+                for (_, shift, line, maritime, disputed) in borders {
+                    let pixels = line
+                        .into_iter()
+                        .map(|[x, y]| map.to_pixel(base.crs.convert([x + shift, y], map.crs)));
+                    self.border(map, pixels, maritime, disputed);
+                }
             }
             places.draw(&mut self.image, map, options);
         }

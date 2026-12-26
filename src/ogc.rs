@@ -126,6 +126,7 @@ impl Query {
 }
 
 pub struct Style {
+    pub basemap: bool,
     pub overview: bool,
     pub divisions: Option<Divisions>,
     pub palette: Palette,
@@ -154,12 +155,11 @@ fn overview_options(q: &Query) -> Result<(bool, Option<Divisions>)> {
     if !OVERLAYS.iter().any(|k| q.get(k).is_some()) {
         return Ok((enabled, None));
     }
-    if !enabled {
-        return Err(Error::invalid("ENC_OVERVIEW"));
-    }
+    // A standalone basemap also accepts the switches without chart overview.
+    // Check availability once all requested layers have been resolved.
     let [land, maritime, countries, cities] = OVERLAYS.map(|k| flag(k, true));
     Ok((
-        true,
+        enabled,
         Some(Divisions {
             land: land?,
             maritime: maritime?,
@@ -205,6 +205,7 @@ impl Tile {
 fn style(
     name: &str,
     wmts: bool,
+    basemap: bool,
     q: &Query,
     profiles: &Presentation,
     today: chrono::NaiveDate,
@@ -214,7 +215,7 @@ fn style(
         "" | "default" | "day" => Palette::Day,
         "dusk" => Palette::Dusk,
         "night" => Palette::Night,
-        id if profiles.profiles.contains_key(id) => {
+        id if !basemap && profiles.profiles.contains_key(id) => {
             if profile.is_some() {
                 return Err(Error::invalid("ENC_PROFILE"));
             }
@@ -235,13 +236,24 @@ fn style(
         .map_err(|reason| Error::new("InvalidParameterValue", "ENC", reason))?;
     let (overview, divisions) = overview_options(q)?;
     Ok(Style {
+        basemap,
         overview,
         divisions,
         palette,
-        settings: Arc::new(settings),
+        // Keep chart profiles and the viewing date out of basemap tile keys.
+        settings: Arc::new(if basemap {
+            DisplaySettings::default()
+        } else {
+            settings
+        }),
     })
 }
-pub fn operation(q: &Query, v: Version, profiles: &Presentation) -> Result<Operation> {
+pub fn operation(
+    q: &Query,
+    v: Version,
+    profiles: &Presentation,
+    basemap: Option<&str>,
+) -> Result<Operation> {
     let tile = v == Version::Wmts;
     let request = q.required("REQUEST")?;
     let caps = request.eq_ignore_ascii_case("GetCapabilities");
@@ -274,10 +286,10 @@ pub fn operation(q: &Query, v: Version, profiles: &Presentation) -> Result<Opera
     }
     let identify = request.eq_ignore_ascii_case("GetFeatureInfo");
     if tile && (identify || request.eq_ignore_ascii_case("GetTile")) {
-        return tile_request(q, identify, profiles);
+        return tile_request(q, identify, profiles, basemap);
     }
     if !tile && (identify || request.eq_ignore_ascii_case("GetMap")) {
-        return map_request(q, v, identify, profiles);
+        return map_request(q, v, identify, profiles, basemap);
     }
     Err(Error::new(
         "OperationNotSupported",
@@ -286,7 +298,12 @@ pub fn operation(q: &Query, v: Version, profiles: &Presentation) -> Result<Opera
     ))
 }
 
-fn tile_request(q: &Query, identify: bool, profiles: &Presentation) -> Result<Operation> {
+fn tile_request(
+    q: &Query,
+    identify: bool,
+    profiles: &Presentation,
+    basemap: Option<&str>,
+) -> Result<Operation> {
     if q.required("TILEMATRIXSET")? != "WebMercatorQuad" {
         return Err(Error::invalid("TILEMATRIXSET"));
     }
@@ -323,14 +340,15 @@ fn tile_request(q: &Query, identify: bool, profiles: &Presentation) -> Result<Op
     if !image_format.eq_ignore_ascii_case("image/png") {
         return Err(Error::invalid("FORMAT"));
     }
+    let layer = q.required("LAYER")?;
     let style = style(
         q.required("STYLE")?,
         true,
+        Some(layer) == basemap,
         q,
         profiles,
         chrono::Utc::now().date_naive(),
     )?;
-    let layer = q.required("LAYER")?;
     let info = identify
         .then(|| info::Request::parse(q, Version::Wmts, &[layer], 256, 256))
         .transpose()?;
@@ -355,6 +373,7 @@ fn map_request(
     v: Version,
     identify: bool,
     profiles: &Presentation,
+    basemap: Option<&str>,
 ) -> Result<Operation> {
     let srs = if v == Version::Wms130 { "CRS" } else { "SRS" };
     let proj = q.required(srs)?.to_ascii_uppercase();
@@ -435,7 +454,12 @@ fn map_request(
     let layers: Vec<_> = layer_names
         .iter()
         .zip(styles)
-        .map(|(name, id)| Ok((name.to_string(), style(id, false, q, profiles, today)?)))
+        .map(|(&name, id)| {
+            Ok((
+                name.to_string(),
+                style(id, false, Some(name) == basemap, q, profiles, today)?,
+            ))
+        })
         .collect::<Result<_>>()?;
     let color = q.get("BGCOLOR").unwrap_or("0xFFFFFF");
     let digits = color
@@ -483,7 +507,7 @@ mod tests {
     fn map(raw: &str) -> Map {
         let query = Query::parse(raw).unwrap();
         let Operation::Picture { map, .. } =
-            operation(&query, query.version(false), &Presentation::default()).unwrap()
+            operation(&query, query.version(false), &Presentation::default(), None).unwrap()
         else {
             panic!("expected GetMap")
         };
@@ -525,7 +549,7 @@ mod tests {
                 map,
                 tile: Some(tile),
                 ..
-            } = operation(&q, Version::Wmts, &Presentation::default()).unwrap()
+            } = operation(&q, Version::Wmts, &Presentation::default(), None).unwrap()
             else {
                 panic!("expected tile")
             };

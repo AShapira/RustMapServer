@@ -7,6 +7,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pyarrow as pa
@@ -137,6 +140,8 @@ def division_fixture(root):
                     **{"class": category})
 
     records = [place("country", 1, 1, 50000000, None, kind="country", english="Nation"),
+               place("islands", 6, 1, None, None, kind="dependency"),
+               place("polar-region", 0, -70, None, None, kind="dependency"),
                place("Capital", 2, 3, None, None, capital="country", category="town"),
                place("Territory", 7, 4, 3000, 60, capital="dependency", category="village"),
                place("District", 8, 4, 1500000, 90, category="borough"),
@@ -152,8 +157,24 @@ def division_fixture(root):
                              pa.array([r["names"] for r in records], type=names))
     write("division", table)
 
+    def area(parent, land, geometry):
+        return dict(id=parent + ("-land" if land else "-sea"), division_id=parent,
+                    subtype="country" if parent == "country" else "dependency",
+                    is_land=land, is_territorial=not land, geometry=geometry.wkb)
+
+    write("division_area", pa.Table.from_pylist([
+        area("country", True, sh.box(3, 3, 4, 4)),
+        area("country", False, sh.box(3, 0, 5, 4)),
+        area("islands", False, sh.MultiPolygon([sh.box(5, 0, 7, 4), sh.box(179, 43, 180, 44),
+               sh.Polygon([(-180, 43), (-179, 43), (-179, 44), (-180, 44), (-179.9999999, 43.5)]),
+               sh.Polygon([(180, 46), (179.95, 46.5), (180, 47)])])),
+        area("islands", True, sh.box(5.5, 1, 6.5, 2)),
+        area("polar-region", True, sh.box(-20, -80, 20, -70)),
+        area("polar-region", False, sh.box(-180, -85, 180, -60))]))
+
     def border(id, points, rule=None, maritime=False, kind="country", disputed=False):
         return dict(id=id, geometry=sh.LineString(points).wkb, subtype=kind,
+                    division_ids=["country", "other"],
                     is_disputed=disputed, perspectives=dict(mode=rule, countries=["CA"]) if rule else None,
                     **{"class": "maritime" if maritime else "land"})
 
@@ -161,6 +182,7 @@ def division_fixture(root):
         border("land", [(.5, 0), (.6, 1), (.5, 5)]),
         border("maritime", [(1, 2), (5, 2)], maritime=True),
         border("unknown", [(3, 0), (3, 4)], disputed=True),
+        border("shared", [(3, 0), (5, 0)], "disputed_by", maritime=True, disputed=True),
         border("excluded", [(4, 0), (4, 4)], "disputed_by", disputed=True),
         border("included", [(4.5, 0), (4.5, 4)], "accepted_by", disputed=True),
         border("regional", [(1, 1), (2, 1)], kind="region"),
@@ -173,6 +195,7 @@ def check_divisions(root):
     division_fixture(root)
     for name, source, flags in [
             ("political", "release", ["--with-divisions", "--crs", "EPSG:4326"]),
+            ("reused", "release", ["--with-divisions", "--reuse-land", root / "world.gpkg"]),
             ("projected", "political.gpkg", []),
             ("back", "projected.gpkg", ["--crs", "EPSG:4326", "--levels", "world,detailed"]),
             ("national", "release", ["--with-divisions", "--perspective", "ca"])]:
@@ -191,13 +214,37 @@ def check_divisions(root):
                 expected.add(("Polar", 6, 0))
             assert cities == expected, cities
             assert db.execute("SELECT name FROM countries").fetchall() == [("Nation",)]
-            flags = set(db.execute("SELECT source_id,maritime,disputed FROM borders_detailed"))
+            flags = set(db.execute("SELECT source_id,maritime,disputed FROM borders_detailed WHERE outer_limit=0"))
+            if name != "national":
+                assert ("shared", 1, 1) in flags
+                flags.remove(("shared", 1, 1))
             assert flags == {("unknown", 0, 1), ("land", 0, 0), ("maritime", 1, 0), ("seam", 1, 0),
                              ("polar", 0, 0), ("enclave", 0, 0),
                              ("included", 0, 0) if name == "national" else ("excluded", 0, 1)}
             assert not db.execute("SELECT 1 FROM borders_world WHERE source_id='enclave'").fetchall()
             for layer, stats in report["divisions"].items():
                 assert db.execute(f"SELECT count(*) FROM rtree_{layer}_geom").fetchone()[0] == stats["rows"]
+                if layer.startswith("borders_"):
+                    assert 0 < stats["outer_limit_rows"] < stats["maritime_rows"]
+                    assert not db.execute(f"SELECT 1 FROM {layer} WHERE outer_limit AND "
+                                          "(NOT maritime OR disputed)").fetchall()
+        # Disputed and hidden edges cannot reappear as ordinary maritime limits.
+        # The two areas share x=5 without a source boundary. Draw it only once.
+        extra = sh.from_wkb(pyogrio.raw.read(package, layer="borders_detailed", where="outer_limit = 1")[2])
+        if report["crs"] == "EPSG:3857":
+            inverse = Transformer.from_crs(3857, 4326, always_xy=True)
+            extra = sh.transform(extra, inverse.transform, interleaved=False)
+        extra = sh.set_precision(extra, 1e-7)
+        expected = sh.MultiLineString([[(4, 4), (7, 4), (7, 0), (5, 0), (5, 4)],
+                                       [(180, 43), (179, 43), (179, 44), (180, 44)],
+                                       [(-180, 43), (-179, 43), (-179, 44), (-180, 44)],
+                                       [(180, 46), (179.95, 46.5), (180, 47)]])
+        assert sh.union_all(extra).equals(expected), extra
+        assert math.isclose(sum(sh.length(extra)), expected.length)
+        coarse = sh.from_wkb(pyogrio.raw.read(package, layer="borders_world", where="outer_limit = 1")[2])
+        if report["crs"] == "EPSG:3857":
+            coarse = sh.transform(coarse, inverse.transform, interleaved=False)
+        assert sh.union_all(sh.set_precision(coarse, 1e-7)).equals(expected)
         geoms = sh.from_wkb(pyogrio.raw.read(package, layer="borders_detailed")[2])
         assert all(g.bounds[2] - g.bounds[0] < (10 if report["crs"] == "EPSG:4326" else 1_200_000)
                    for g in geoms)
@@ -210,6 +257,8 @@ def check_divisions(root):
         db.execute("UPDATE basemap_metadata SET metadata=?", (json.dumps(metadata),))
     for source, flags, message in [
             (legacy, [], "Unsupported basemap format"),
+            (root / "release", ["--with-divisions", "--reuse-land", root / "world.gpkg",
+                                "--min-lake-km2", "50"], "different min_lake_km2"),
             (root / "release", ["--perspective", "CA"], "requires --with-divisions"),
             (root / "release", ["--with-divisions", "--perspective", "ZZ"], "Unknown perspective"),
             (root / "political.gpkg", ["--with-divisions"], "Build divisions from an Overture release")]:
@@ -217,6 +266,74 @@ def check_divisions(root):
         result = subprocess.run([sys.executable, BUILDER, "--source", source, "--output", output, *flags],
                                 capture_output=True, text=True)
         assert result.returncode and message in result.stderr and not output.exists(), result.stderr
+
+
+def check_publication(server, root, config, params, tile_query):
+    bare = config.split("sources:")[0]
+    source = """overview:
+  coastline: political.gpkg
+  standalone: {id: earth, title: "Land & sea"}
+"""
+    # An installation with no S-57 sources still has the map services and tile cache.
+    for restart in range(2):
+        with serve(server, root, bare + source, "") as base:
+            directory = json.loads(fetch(base, "layers"))
+            layer, = directory["layers"]
+            assert layer["id"] == "earth" and layer["title"] == "Land & sea"
+            assert layer["kind"] == "Basemap" and layer["count"] == 0
+            assert layer["overview"]["divisions"] and not directory["features"] and not layer["features"]
+            assert json.loads(fetch(base, "cells/earth"))["cells"] == []
+            fetch(base, "cells/basemap", status=404)
+            try:
+                urllib.request.urlopen(base + "/features/collections", timeout=5)
+                raise AssertionError("Basemap-only installation exposed feature collections")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 404
+            for service, version in [("wms", "1.1.1"), ("wms", "1.3.0"), ("wmts", "1.0.0")]:
+                xml = fetch(base, service, dict(SERVICE=service.upper(), VERSION=version, REQUEST="GetCapabilities"))
+                assert b"GetFeatureInfo" not in xml
+                field = "{*}Identifier" if service == "wmts" else "{*}Name"
+                node, = [n for n in ET.fromstring(xml).findall(".//{*}Layer") if n.findtext(field) == "earth"]
+                assert node.findtext("{*}Title") == "Land & sea"
+                assert [s.findtext(field) for s in node.findall("{*}Style")] == ["day", "dusk", "night"]
+                if service == "wms":
+                    assert node.get("queryable") == "0"
+                else:
+                    assert node.find("{*}InfoFormat") is None
+            wms = dict(params, LAYERS="earth")
+            wmts = dict(tile_query, LAYER="earth")
+            image = fetch(base, "wms", wms)
+            modern = dict(wms, VERSION="1.3.0", CRS="EPSG:4326", BBOX="-2,-2,2,6")
+            del modern["SRS"]
+            assert image == fetch(base, "wms", modern)
+            assert b"LayerNotQueryable" in fetch(base, "wms", dict(wms, REQUEST="GetFeatureInfo",
+                QUERY_LAYERS="earth", X=5, Y=5, INFO_FORMAT="application/json"), status=400)
+            assert b"OperationNotSupported" in fetch(base, "wmts", dict(wmts, REQUEST="GetFeatureInfo",
+                I=5, J=5, INFOFORMAT="application/json"), status=400)
+            fetch(base, "wms", dict(wms, STYLES="standard"), status=400)
+            fetch(base, "wmts", dict(wmts, STYLE="standard"), status=400)
+            assert len({png(fetch(base, "wmts", dict(wmts, STYLE=p)), (256, 256))
+                        for p in ("day", "dusk", "night")}) == 3
+            assert json.loads(fetch(base, "cache"))["limit"] > 0
+            cache = {f.name: f.stat().st_mtime_ns for f in (root.parent / "cache").iterdir()}
+            if restart:
+                assert cache == first_cache
+            first_cache = cache
+
+    hidden = source.replace("id: earth", "enabled: false, id: chart")
+    with serve(server, root, config + hidden, "") as base:
+        assert [l["id"] for l in json.loads(fetch(base, "layers"))["layers"]] == ["chart"]
+        assert fetch(base, "wms", dict(params, ENC_OVERVIEW="true")) == image
+        fetch(base, "wms", dict(params, LAYERS="basemap"), status=400)
+    for text, reason in [(bare + hidden, "hidden basemap"),
+                         (config + source.replace("earth", "CHART"), "conflicts"),
+                         (config + source.replace("earth", "enc"), "reserved layer ID"),
+                         (config + source.replace("Land & sea", " "), "Invalid title")]:
+        try:
+            with serve(server, root, text, ""):
+                raise AssertionError("invalid standalone layer accepted")
+        except RuntimeError as exc:
+            assert reason in str(exc), exc
 
 
 def check_server(root, server, cell):
@@ -238,16 +355,24 @@ sources:
               "STYLES": "day", "SRS": "EPSG:4326", "BBOX": "-2,-2,6,2",
               "WIDTH": 512, "HEIGHT": 256, "FORMAT": "image/png", "TRANSPARENT": "true"}
     t = dict(tile(.1, .1, 8), LAYER="chart")
+    check_publication(server, root, config, params, t)
     with serve(server, root, config, "") as base:
         plain = fetch(base, "wmts", t)
+        fetch(base, "wmts", dict(t, LAYER="basemap"), status=400)
         fetch(base, "wms", dict(params, ENC_OVERVIEW="true"), status=400)
     with serve(server, root, config + overview, "") as base:
+        directory = json.loads(fetch(base, "layers"))
+        assert [l["id"] for l in directory["layers"]] == ["chart", "basemap"]
+        assert directory["layers"][1]["title"] == "World basemap"
+        assert not any(c["id"].startswith("basemap.") for c in json.loads(fetch(base, "features/collections"))["collections"])
         catalog = json.loads(fetch(base, "cells/chart"))
         assert catalog["layer"]["overview"]["scale_multiplier"] == 3.5
         assert fetch(base, "wmts", t) == plain
         background = fetch(base, "wmts", dict(t, ENC_OVERVIEW="true"))
         assert background != plain and background == fetch(base, "wmts", dict(t, ENC_OVERVIEW="1"))
         assert fetch(base, "wmts", dict(t, ENC_OVERVIEW="false")) == plain
+        assert fetch(base, "wmts", dict(t, LAYER="basemap")) == background
+        fetch(base, "wmts", dict(t, LAYER="basemap", ENC_OVERVIEW_CITIES="false"), status=400)
         fetch(base, "wms", dict(params, ENC_OVERVIEW="invalid"), status=400)
         request = dict(params, ENC_OVERVIEW="true")
         images = [fetch(base, "wms", dict(request, STYLES=p)) for p in ["day", "dusk", "night"]]
@@ -258,6 +383,19 @@ sources:
         # The same chart box can be picked in a global WMS image or WMTS tile.
         meta = catalog["cells"][0]
         lon, lat = meta["center"]
+        # An opaque basemap covers layers below it. Explicit layering on its own
+        # never opts the chart into overview scale filtering or cell outlines.
+        near = dict(params, BBOX=f"{lon-.006},{lat-.003},{lon+.006},{lat+.003}")
+        only = dict(near, LAYERS="basemap", STYLES="dusk")
+        under = dict(near, LAYERS="basemap,chart", STYLES="dusk,day")
+        over = dict(near, LAYERS="chart,basemap", STYLES="day,dusk")
+        assert fetch(base, "wms", only) == fetch(base, "wms", over) != fetch(base, "wms", under)
+        far = dict(params, BBOX="-180,-90,180,90", LAYERS="basemap,chart", STYLES="")
+        assert fetch(base, "wms", far) == fetch(base, "wms", dict(far, LAYERS="basemap"))
+        boxes = fetch(base, "wms", dict(far, ENC_OVERVIEW="true"))
+        assert boxes != fetch(base, "wms", far)
+        assert boxes == fetch(base, "wms", dict(far, LAYERS="chart", ENC_OVERVIEW="true"))
+        fetch(base, "wms", dict(info, LAYERS="basemap,chart", STYLES=""))
         expected = [{"id": meta["id"], "scale": meta["scale"]}]
         world = dict(info, BBOX="-180,-90,180,90", X=int((lon+180)*512/360),
                      Y=int((90-lat)*256/180))
@@ -290,6 +428,20 @@ sources:
     for package in ["political.gpkg", "projected.gpkg"]:
         with serve(server, root, config + overview.replace("world.gpkg", package), "") as base:
             assert json.loads(fetch(base, "cells/chart"))["layer"]["overview"]["divisions"]
+            limits = dict(request, BBOX="6.8,1,7.2,3")
+            assert fetch(base, "wms", limits) != ocean
+            assert fetch(base, "wms", dict(limits, ENC_OVERVIEW_MARITIME_BORDERS="false")) == ocean
+            # The test island at the date line has no shared border in this tile.
+            # The east edge of the mainland test area at 7E is also an outer limit.
+            for zoom in (4, 5):
+                span = 360 / 2**zoom
+                for service, query in [
+                        ("wmts", dict(tile(179.5, 43.5, zoom), LAYER="chart", ENC_OVERVIEW="true")),
+                        ("wms", dict(request, WIDTH=256, BBOX=f"6,1,{6+span},3"))]:
+                    hidden = fetch(base, service, dict(query, ENC_OVERVIEW_MARITIME_BORDERS="false"))
+                    assert (fetch(base, service, query) != hidden) == (zoom >= 5), (service, package, zoom)
+            shared = dict(request, WIDTH=256, BBOX="-18,1,4.5,3")
+            assert fetch(base, "wms", shared) != fetch(base, "wms", dict(shared, ENC_OVERVIEW_MARITIME_BORDERS="0"))
             for service, q in [("wms", dict(request, BBOX="0,0,6,5", WIDTH=256)),
                                ("wmts", dict(tile(1, 1, 6), LAYER="chart", ENC_OVERVIEW="true"))]:
                 keys = ["ENC_OVERVIEW_" + name for name in
@@ -298,6 +450,11 @@ sources:
                 assert original == fetch(base, service, dict(q, **dict.fromkeys(keys, "1")))
                 variants = [fetch(base, service, {**q, key: "false"}) for key in keys]
                 assert len(set(variants + [original])) == 5, (service, package)
+                alone = dict(q)
+                del alone["ENC_OVERVIEW"]
+                alone["LAYER" if service == "wmts" else "LAYERS"] = "basemap"
+                assert fetch(base, service, alone) == original
+                assert [fetch(base, service, {**alone, key: "false"}) for key in keys] == variants
                 assert original == fetch(base, service, q)
                 fetch(base, service, dict(q, ENC_OVERVIEW_CITIES="wrong"), status=400)
                 fetch(base, service, dict(q, ENC_OVERVIEW="0", ENC_OVERVIEW_CITIES="1"), status=400)
@@ -346,6 +503,7 @@ sources:
     replacement.replace(root / "world.gpkg")
     with serve(server, root, config + overview, "") as base:
         assert background != fetch(base, "wmts", dict(t, ENC_OVERVIEW="true"))
+        assert background != fetch(base, "wmts", dict(t, LAYER="basemap"))
 
 
 if __name__ == "__main__":

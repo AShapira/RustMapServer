@@ -186,7 +186,7 @@ impl Places {
             2. * edge / (e - w) * f64::from(map.width),
             2. * top / (n - s) * f64::from(map.height),
         ];
-        let zoom = ((world[0] / 256.).log2() + 1e-7).floor() as i32;
+        let zoom = map.overview_zoom();
         if zoom < 1 || (zoom > 6 && !options.cities) {
             return;
         }

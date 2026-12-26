@@ -1,6 +1,6 @@
 # Operating RustMapServer
 
-Use the 0.6.0 Helm chart with the matching image `ghcr.io/ashapira/rustmapserver:0.6.0`. Mirror the tested image and packaged chart to the site, pin the image digest and retain the last working values and data. The [single-server Podman instructions](../deploy/compose/README.md) and [single-replica Helm instructions](../deploy/helm/rustmapserver/README.md) still apply. Use the procedure below for multiple replicas.
+Use the 0.7.0 Helm chart with the matching image `ghcr.io/ashapira/rustmapserver:0.7.0`. Mirror the tested image and packaged chart to the site, pin the image digest and retain the last working values and data. The [single-server Podman instructions](../deploy/compose/README.md) and [single-replica Helm instructions](../deploy/helm/rustmapserver/README.md) still apply. Use the procedure below for multiple replicas.
 
 ## Before installation
 

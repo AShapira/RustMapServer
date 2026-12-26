@@ -1,5 +1,11 @@
 # Air-gapped deployment verification
 
+## 0.7.0 release candidate
+
+The local Linux amd64 build passed the 12-layer archive check. Syft 1.58.0 and the native library inventory identified 191 components. Grype 0.124.0 with the 26 December 2026 database reported no matches in the direct image scan. The original SBOM scan reported two High and three Medium SQLite findings. The [OpenVEX assessment](source.md#temporary-sqlite-build) covered exactly those five FTS5 advisories for the verified library. No findings remained. Keep both original reports alongside the SBOM, OpenVEX document and assessed result from the [release](https://github.com/AShapira/RustMapServer/releases/tag/0.7.0).
+
+All 66 Rust tests passed with external fixtures. The service checks covered object search, the offline manual examples, the standalone world basemap, chart and basemap configurations, and cache reuse after a restart. Three WMS maps and six WMTS tiles matched the previous SQLite build byte for byte. The packaged Helm chart passed schema and monitoring checks, including 40 rules.
+
 ## 0.6.0 release candidate
 
 The Linux amd64 candidate passed the ten-layer archive check. Syft 1.58.0 and the native library inventory identified 191 components. Grype 0.124.0 with the 23 December 2026 database reported one Medium finding in both the image and its SBOM, CVE-2026-152923 in `sqlite-libs` 3.54.1-r1. The database listed no fixed version. Both scans had zero High or Critical findings and zero ignored matches. The [release assets](https://github.com/AShapira/RustMapServer/releases/tag/0.6.0) provide the separate CI reports for the published image.

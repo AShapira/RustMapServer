@@ -26,11 +26,11 @@ Check `layer.overview` in `GET /cells/{id}` or the corresponding layer in `GET /
 | Parameter | Content |
 | --- | --- |
 | `ENC_OVERVIEW_LAND_BORDERS` | Country borders on land |
-| `ENC_OVERVIEW_MARITIME_BORDERS` | Maritime country boundaries |
+| `ENC_OVERVIEW_MARITIME_BORDERS` | Shared maritime borders at all zooms and outer territorial limits from zoom 5 |
 | `ENC_OVERVIEW_COUNTRY_NAMES` | Country names at overview scales |
 | `ENC_OVERVIEW_CITIES` | Major cities and capitals, including their markers |
 
-For example, append `&ENC_OVERVIEW=true&ENC_OVERVIEW_MARITIME_BORDERS=false` to a WMS GetMap or WMTS GetTile request. Send the same options for GetFeatureInfo. Boolean values accept `true`, `false`, `1` and `0`. An explicit switch requires both `ENC_OVERVIEW=true` and a package with Divisions. Otherwise the service returns an invalid parameter error. The switches are independent of chart profiles.
+For example, append `&ENC_OVERVIEW=true&ENC_OVERVIEW_MARITIME_BORDERS=false` to a WMS GetMap or WMTS GetTile request for charts. Send the same options for chart GetFeatureInfo. Boolean values accept `true`, `false`, `1` and `0`. An explicit switch requires a package with Divisions and either the independent basemap in the layer list or `ENC_OVERVIEW=true`. Otherwise the service returns an invalid parameter error. The switches are independent of chart profiles.
 
 ## Configure the server
 

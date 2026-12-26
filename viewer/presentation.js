@@ -36,7 +36,8 @@ const lists = ['show_groups','hide_groups','show_classes','hide_classes'];
 export function setupPresentation(spec, dictionary, layer, redraw, divisions=false) {
   const dialog = byId('presentation'), body = byId('settingsBody'), tabs = byId('settingsTabs');
   const search = byId('settingsSearch'), toggle = byId('chartSettings'), more = byId('advancedSettings');
-  const key = 'enc-display.' + spec.version + '.' + location.pathname + '.' + layer;
+  const standalone = !spec;
+  const key = 'enc-display.' + (spec?.version ?? 'basemap') + '.' + location.pathname + '.' + layer;
   const sections = ['Depths','Objects','Text','Symbols','Accuracy','Dates','Updates'];
   if (divisions) sections.push('Basemap');
   const overlays = divisions ? {
@@ -45,10 +46,10 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
   } : {};
   const allVisible = Object.fromEntries(Object.keys(overlays).map(k=>[k,true]));
   let visible = clone(allVisible), pending;
-  const defaults = spec.profiles[spec.default_profile], standard = spec.profiles.standard;
-  const fields = Object.fromEntries(spec.fields.map(f => [f.key, f]));
-  const groups = new Map(spec.groups.map(([id, name, on]) => [id, {name,on}]));
-  const classes = Object.entries(spec.classes).map(([id, info]) => ({
+  const defaults = standalone ? {} : spec.profiles[spec.default_profile], standard = spec?.profiles.standard ?? {};
+  const fields = Object.fromEntries((spec?.fields ?? []).map(f => [f.key, f]));
+  const groups = new Map((spec?.groups ?? []).map(([id, name, on]) => [id, {name,on}]));
+  const classes = Object.entries(spec?.classes ?? {}).map(([id, info]) => ({
     id, ...info, name: dictionary.classes?.[id] || id
   })).sort((a,b) => a.name.localeCompare(b.name));
   let current = clone(defaults), draft, advanced = false, section = 'Depths';
@@ -57,7 +58,7 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
     for (const k of Object.keys(overlays)) {
       if (typeof saved?.basemap?.[k]==='boolean') visible[k]=saved.basemap[k];
     }
-    if (saved && same(saved.defaults, defaults) && same(Object.keys(saved.value),Object.keys(defaults))
+    if (!standalone && saved && same(saved.defaults, defaults) && same(Object.keys(saved.value),Object.keys(defaults))
         && !invalid(saved.value) && lists.every(k => saved.value[k].every(id =>
           k.endsWith('groups') ? groups.has(id) : Object.hasOwn(spec.classes,id)))) current = saved.value;
   } catch { /* Storage may be unavailable. */ }
@@ -259,7 +260,7 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
     if (filter) return;
     const credits=node(body,'details');
     node(credits,'summary','Border styles and map credits');
-    node(credits,'p','Solid lines mark land borders, dashed lines mark maritime borders and dotted lines indicate disputes. Names appear as space allows.','hint');
+    node(credits,'p','Solid lines mark land borders. Blue dashes show shared maritime borders. Outer territorial limits appear from zoom 5. Dots indicate disputes. Names appear as space allows.','hint');
     node(credits,'p','Overture Maps Divisions · © OpenStreetMap contributors (ODbL). Additional sources include geoBoundaries, Esri Community Maps contributors and Land Information New Zealand (CC BY 4.0).','hint');
   }
   function paint() {
@@ -267,6 +268,10 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
     tabs.hidden = search.hidden = !advanced;
     more.textContent = advanced ? '‹ Quick settings' : 'Advanced settings ›';
     tabs.replaceChildren(); body.replaceChildren(); body.scrollTop=0;
+    if (standalone) {
+      basemap('');
+      return;
+    }
     const q=advanced?search.value.trim().toLowerCase():'';
     if (!advanced) {
       if (Object.keys(spec.profiles).length>1) {
@@ -313,6 +318,14 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
     }
     validate();
   }
+  if (standalone) {
+    toggle.hidden = !divisions;
+    const label = 'Basemap settings';
+    toggle.title = toggle.querySelector('span').textContent = byId('settingsTitle').textContent = label;
+    toggle.setAttribute('aria-label', label);
+    more.hidden = true;
+    byId('restoreSettings').textContent = 'Restore all overlays';
+  }
   byId('serverDefaults').hidden=same(standard,defaults);
   toggle.onclick=open;
   byId('closeSettings').onclick=byId('cancelSettings').onclick=()=>dialog.close();
@@ -328,6 +341,7 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
       for(const [k,on] of Object.entries(visible)){
         if(!on) out['ENC_OVERVIEW_'+k.toUpperCase()]=false;
       }
+      if (standalone) return out;
       for(const k of Object.keys(defaults)){
         if(!same(current[k],defaults[k])) out['ENC_'+k.toUpperCase()]=current[k] ?? '';
       }
@@ -337,6 +351,7 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
     },
     units:()=>current.depth_units,
     report(reports) {
+      if (standalone) return;
       const removed=[...current.hide_classes.filter(id=>groups.get(spec.classes[id].group).on),...current.hide_groups.filter(id=>groups.get(id).on).map(id=>groups.get(id).name)];
       const reset=byId('standardNow');
       reset.hidden=!removed.length;

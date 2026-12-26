@@ -1,6 +1,6 @@
 # Running RustMapServer in an air-gapped network
 
-Use the same version of the image and deployment files for your onshore GIS. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.6.0` or [build the matching image](source.md#build-and-audit-the-image). Mirror it in your internal registry along with NGINX if you use Compose. The viewer, chart symbols, fonts and GDAL data are bundled. The site supplies the S-57 charts. No external map services or package downloads are needed at runtime.
+Use the same version of the image and deployment files for your onshore GIS. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.7.0` or [build the matching image](source.md#build-and-audit-the-image). Mirror it in your internal registry along with NGINX if you use Compose. The viewer, chart symbols, fonts and GDAL data are bundled. The site supplies the S-57 charts. No external map services or package downloads are needed at runtime.
 
 Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. For single-layer use without YAML, see the [command-line guide](command-line.md).
 
@@ -14,6 +14,23 @@ Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with
 For the scalable profile follow the [production operations guide](operations.md), including its maintenance procedure for deployments with more than one replica.
 
 To enable the [world basemap and chart extents](basemap.md), place the prepared file at `/charts/basemaps/world.gpkg` and add `overview: {coastline: basemaps/world.gpkg}` alongside `sources`. Helm uses `config.overview`. Build the image from this source tree for this feature.
+
+## Serve only the world map
+
+Use a version 1 [world GeoPackage](basemap.md) under the read-only charts mount. This complete configuration requires no chart delivery or disk cache.
+
+```yaml
+server:
+  listen: "0.0.0.0:8080"
+  public_url: "http://127.0.0.1:8080"
+  wmts: true
+cache:
+  enabled: false
+overview:
+  coastline: basemaps/world.gpkg
+```
+
+Open **World basemap** in the directory. To change the layer ID or title, set `overview.standalone.id` or `overview.standalone.title`. With Helm remove the default S-57 directory by setting `config.sources.local` to `null`. The server skips chart warming and the feature service if there are no S-57 sources. Enable disk caching with a private volume to reuse WMTS tiles.
 
 ## Configure the charts
 
@@ -111,6 +128,12 @@ The tool checks the source checksum and extracts the test subset. The expected S
 Keep the sample for application testing only. The two Norwegian cells show the expected expired test permit warning SSE 25. **Never use them for navigation.** See the [IHO test-use notice](../deploy/image/IHO-TEST-NOTICE.txt). Disable the sample after testing and follow the notice for retention of test copies. The switch cannot load purchased charts. The [command-line test importer](command-line.md#iho-test-exchanges-and-access) requires its own access policy. Protected and mixed responses stay out of the S-57 disk cache. Disable response caching and disk buffering at the proxy, prevent swap and core dumps, and restrict site access to the intended audience.
 
 ## Verify and update
+
+Images built from this tree include an [offline manual](../viewer/manual/index.html).
+Serve `/manual/` and its assets through the same proxy as the viewer. Check **Save offline**
+and open the saved file with networking disabled. To retrieve the folder with the server
+stopped, use `podman cp CONTAINER:/usr/share/doc/enc-server/manual ./rustmap-manual`
+and open `rustmap-manual/index.html`.
 
 1. Wait for `/healthz` to return `ready`. Allow extra time on the first start. Check startup logs for each source and the cache.
 2. Open `/` from a browser without internet access. Verify layer counts and any warnings. Open WMS 1.1.1, WMS 1.3.0 and, if enabled, WMTS 1.0.0 GetCapabilities. Check the advertised public URL and names.

@@ -36,12 +36,51 @@ pub struct Level {
 #[serde(deny_unknown_fields)]
 pub struct Overview {
     pub coastline: PathBuf,
+    #[serde(default)]
+    pub standalone: Standalone,
     #[serde(default = "multiplier")]
     pub scale_multiplier: f64,
     #[serde(default = "attribution")]
     pub attribution: String,
     #[serde(default = "levels")]
     pub levels: Vec<Level>,
+}
+
+#[derive(Clone, serde::Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Standalone {
+    pub enabled: bool,
+    pub id: String,
+    pub title: String,
+}
+
+impl Default for Standalone {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            id: "basemap".into(),
+            title: "World basemap".into(),
+        }
+    }
+}
+
+fn validate_layer(id: &str, title: Option<&str>) -> Result<(), String> {
+    if id.is_empty()
+        || matches!(id, "." | "..")
+        || id.len() > 96
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+        || [ogc::OPEN, ogc::TEST]
+            .iter()
+            .any(|x| id.eq_ignore_ascii_case(x))
+    {
+        return Err(format!("Invalid or reserved layer ID: {id}"));
+    }
+    if title.is_some_and(|t| t.trim().is_empty() || t.chars().any(char::is_control)) {
+        return Err(format!("Invalid title for {id}"));
+    }
+    Ok(())
 }
 
 fn multiplier() -> f64 {
@@ -322,12 +361,9 @@ impl Config {
                     .into(),
             );
         }
-        if c.sources.is_empty() {
-            if c.overview.is_some() {
-                return Err("overview requires an S-57 source".into());
-            }
+        if c.sources.is_empty() && c.overview.is_none() {
             if !c.s63_sample.enabled {
-                return Err("Configure at least one source or the test sample".into());
+                return Err("Configure a source, a standalone basemap or the test sample".into());
             }
             c.cache.enabled = false;
             return Ok(c);
@@ -340,29 +376,25 @@ impl Config {
             return Err("charts_root must be a directory".into());
         }
         if let Some(o) = &mut c.overview {
+            let layer = &o.standalone;
+            if layer.enabled {
+                validate_layer(&layer.id, Some(&layer.title))?;
+                if c.sources
+                    .keys()
+                    .any(|id| id.eq_ignore_ascii_case(&layer.id))
+                {
+                    return Err(format!(
+                        "overview.standalone.id conflicts with source: {}",
+                        layer.id
+                    ));
+                }
+            } else if c.sources.is_empty() {
+                return Err("A hidden basemap requires an S-57 source".into());
+            }
             o.validate(&c.charts_root)?;
         }
         for (id, src) in &mut c.sources {
-            if id.is_empty()
-                || id == "."
-                || id == ".."
-                || id.len() > 96
-                || !id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
-                || [ogc::OPEN, ogc::TEST]
-                    .iter()
-                    .any(|x| id.eq_ignore_ascii_case(x))
-            {
-                return Err(format!("Invalid or reserved layer ID: {id}"));
-            }
-            if src
-                .title
-                .as_ref()
-                .is_some_and(|t| t.trim().is_empty() || t.chars().any(char::is_control))
-            {
-                return Err(format!("Invalid title for {id}"));
-            }
+            validate_layer(id, src.title.as_deref())?;
             let mut paths = [&mut src.catalog, &mut src.directory, &mut src.cell]
                 .into_iter()
                 .flatten();

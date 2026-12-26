@@ -92,6 +92,7 @@
   #home {font-size:0}
   #home::before {content:"←";font-size:18px}
   header section, html[data-hosted] h1 {min-width:0; max-width:100%}
+  html[data-hosted] header:has(#place[hidden]) h1 {white-space:normal; line-height:1.1; max-height:2.2em; overflow-wrap:anywhere}
   #place {grid-column:1/-1; grid-row:2; min-width:0}
   #place input {min-width:0; flex:none}
   footer {height:auto; max-height:130px; overflow:auto}

@@ -7,6 +7,21 @@ pub struct Layer<'a> {
     pub title: &'a str,
     pub bounds: [f64; 4],
     pub queryable: bool,
+    pub basemap: bool,
+}
+
+impl Layer<'_> {
+    fn styles<'a>(
+        &self,
+        profiles: &'a crate::presentation::Presentation,
+    ) -> impl Iterator<Item = &'a str> {
+        let named = (!self.basemap).then_some(profiles);
+        ["day", "dusk", "night"].into_iter().chain(
+            named
+                .into_iter()
+                .flat_map(|p| p.profiles.keys().map(String::as_str)),
+        )
+    }
 }
 
 pub fn document(
@@ -15,8 +30,15 @@ pub fn document(
     base: &str,
     profiles: &crate::presentation::Presentation,
 ) -> String {
+    let title = if layers.iter().any(|l| l.basemap) {
+        "RustMapServer maps"
+    } else if v == Version::Wmts {
+        "Electronic navigational chart tiles"
+    } else {
+        "Electronic navigational charts"
+    };
     if v == Version::Wmts {
-        return wmts(layers, base, profiles);
+        return wmts(layers, base, profiles, title);
     }
     let modern = v == Version::Wms130;
     let root = if modern {
@@ -35,7 +57,7 @@ pub fn document(
         xml.push_str(r#"<!DOCTYPE WMT_MS_Capabilities SYSTEM "https://schemas.opengis.net/wms/1.1.1/WMS_MS_Capabilities.dtd"><WMT_MS_Capabilities version="1.1.1">"#);
     }
     let service = if modern { "WMS" } else { "OGC:WMS" };
-    write!(xml,"<Service><Name>{service}</Name><Title>Electronic navigational charts</Title>{resource}<Fees>none</Fees><AccessConstraints>Chart supplier and installation terms apply</AccessConstraints>").unwrap();
+    write!(xml,"<Service><Name>{service}</Name><Title>{title}</Title>{resource}<Fees>none</Fees><AccessConstraints>Chart supplier and installation terms apply</AccessConstraints>").unwrap();
     if modern {
         xml.push_str("<MaxWidth>4096</MaxWidth><MaxHeight>4096</MaxHeight>");
     }
@@ -64,7 +86,7 @@ pub fn document(
     } else {
         "application/vnd.ogc.se_xml"
     };
-    write!(xml,"</Request><Exception><Format>{err_format}</Format></Exception><Layer><Title>Electronic navigational charts</Title>").unwrap();
+    write!(xml,"</Request><Exception><Format>{err_format}</Format></Exception><Layer><Title>{title}</Title>").unwrap();
     let crs = if modern { "CRS" } else { "SRS" };
     for code in ["EPSG:4326", "EPSG:3857", "CRS:84"] {
         write!(xml, "<{crs}>{code}</{crs}>").unwrap();
@@ -111,10 +133,7 @@ pub fn document(
             )
             .unwrap();
         }
-        for style in ["day", "dusk", "night"]
-            .into_iter()
-            .chain(profiles.profiles.keys().map(String::as_str))
-        {
+        for style in layer.styles(profiles) {
             write!(
                 xml,
                 "<Style><Name>{style}</Name><Title>{style}</Title></Style>"
@@ -127,9 +146,14 @@ pub fn document(
     xml
 }
 
-fn wmts(layers: &[Layer], base: &str, profiles: &crate::presentation::Presentation) -> String {
-    let mut xml = String::from(
-        r#"<?xml version="1.0" encoding="UTF-8"?><Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.0.0"><ows:ServiceIdentification><ows:Title>Electronic navigational chart tiles</ows:Title><ows:ServiceType>OGC WMTS</ows:ServiceType><ows:ServiceTypeVersion>1.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata>"#,
+fn wmts(
+    layers: &[Layer],
+    base: &str,
+    profiles: &crate::presentation::Presentation,
+    title: &str,
+) -> String {
+    let mut xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.0.0"><ows:ServiceIdentification><ows:Title>{title}</ows:Title><ows:ServiceType>OGC WMTS</ows:ServiceType><ows:ServiceTypeVersion>1.0.0</ows:ServiceTypeVersion></ows:ServiceIdentification><ows:OperationsMetadata>"#,
     );
     for op in ["GetCapabilities", "GetTile", "GetFeatureInfo"] {
         if op == "GetFeatureInfo" && !layers.iter().any(|l| l.queryable) {
@@ -141,10 +165,7 @@ fn wmts(layers: &[Layer], base: &str, profiles: &crate::presentation::Presentati
     for layer in layers {
         let [w, s, e, n] = layer.bounds;
         write!(xml,"<Layer><ows:Title>{}</ows:Title><ows:WGS84BoundingBox><ows:LowerCorner>{w} {s}</ows:LowerCorner><ows:UpperCorner>{e} {n}</ows:UpperCorner></ows:WGS84BoundingBox><ows:Identifier>{}</ows:Identifier>",escape(layer.title),escape(layer.name)).unwrap();
-        for style in ["day", "dusk", "night"]
-            .into_iter()
-            .chain(profiles.profiles.keys().map(String::as_str))
-        {
+        for style in layer.styles(profiles) {
             write!(
                 xml,
                 r#"<Style isDefault="{}"><ows:Identifier>{style}</ows:Identifier></Style>"#,

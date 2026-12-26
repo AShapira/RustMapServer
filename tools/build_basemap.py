@@ -72,7 +72,8 @@ def storage(uri, env):
 
 
 def inputs(client, root, theme="base"):
-    for kind in (("land", "water") if theme == "base" else ("division", "division_boundary")):
+    kinds = ("land", "water") if theme == "base" else ("division", "division_boundary", "division_area")
+    for kind in kinds:
         prefix = f"{root}/theme={theme}/type={kind}"
         files = sorted((f for f in client.get_file_info(fs.FileSelector(prefix, recursive=True))
                         if f.is_file and f.path.endswith(".parquet")), key=lambda f: f.path)
@@ -200,7 +201,9 @@ def options():
     p.add_argument("--scratch", type=Path)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--with-divisions", action="store_true",
-                   help="Include country land and maritime borders, country names and major cities")
+                   help="Include land and maritime borders, territorial limits, country names and major cities")
+    p.add_argument("--reuse-land", type=Path, metavar="GPKG",
+                   help="Reuse matching land levels from a local build of the same Overture release")
     p.add_argument("--perspective", type=str.upper, metavar="CC",
                    help="Use a two-letter country perspective for Overture Divisions")
     p.add_argument("--min-lake-km2", type=float, help="Overture lake area cutoff (default 10)")
@@ -224,6 +227,8 @@ def options():
                     and Path(args.source).suffix.lower() == ".gpkg")
     if args.with_divisions and args.package:
         p.error("Build divisions from an Overture release. Repacking preserves existing layers.")
+    if args.reuse_land and not args.with_divisions:
+        p.error("--reuse-land requires an Overture release and --with-divisions")
     if args.perspective is not None and not (args.with_divisions and len(args.perspective) == 2
                                              and args.perspective.isascii() and args.perspective.isalpha()):
         p.error("--perspective requires --with-divisions and a two-letter country code")
@@ -509,16 +514,20 @@ def write_layers(path, args, tiles):
     return {w.layer: w.stats(*args.levels[k]) for k, w in writers.items()}
 
 
-def copy_levels(source, path, levels, crs):
-    """Stream the selected WKB into a new file and rebuild its spatial indexes."""
+def package_metadata(source):
     with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as db:
         try:
             report = json.loads(db.execute("SELECT metadata FROM basemap_metadata").fetchone()[0])
         except (sqlite3.OperationalError, TypeError, ValueError) as exc:
             raise ValueError("Expected a GeoPackage created by build_basemap.py") from exc
-    selected = {}
     if report.get("format_version") != FORMAT_VERSION:
         raise ValueError("Unsupported basemap format. Rebuild from Overture.")
+    return report
+
+
+def copy_land(source, path, levels, crs, report):
+    """Stream the selected WKB into a new file and rebuild its spatial indexes."""
+    selected = {}
     for name, (minimum, _) in levels.items():
         layer = "land_" + name
         if layer not in report["layers"]:
@@ -537,7 +546,12 @@ def copy_levels(source, path, levels, crs):
                 for batch in reader:
                     writer.write(batch.column("tile_id"), batch.column("geom"), None)
                 selected[layer] = writer.stats(minimum, original["tolerance"])
-    report["layers"] = selected
+    return selected
+
+
+def copy_levels(source, path, levels, crs):
+    report = package_metadata(source)
+    report["layers"] = copy_land(source, path, levels, crs, report)
     if report["divisions"]:
         report["divisions"] = divisions.copy(source, path, levels, crs)
     return report
@@ -576,34 +590,59 @@ def validate(path, layers, crs):
 
 
 def build_release(args, env, tmp):
-    args.scratch = args.scratch.resolve()
-    args.scratch.mkdir(parents=True, exist_ok=True)
     client, root = storage(args.source, env)
-    files = list(inputs(client, root))
+    if args.reuse_land:
+        source = args.reuse_land.resolve()
+        prior = package_metadata(source)
+        for key in ("release", "crs", "min_lake_km2", "min_river_width_m"):
+            if prior[key] != getattr(args, key):
+                raise ValueError(f"Cannot reuse land with a different {key}")
+        for level, (_, tolerance) in args.levels.items():
+            if prior["layers"].get("land_" + level, {}).get("tolerance") != tolerance:
+                raise ValueError(f"Cannot reuse missing or incompatible land_{level}")
+    else:
+        args.scratch = args.scratch.resolve()
+        args.scratch.mkdir(parents=True, exist_ok=True)
+        files = list(inputs(client, root))
     extra = list(inputs(client, root, "divisions")) if args.with_divisions else []
 
     def batches(kind, columns):
         for source, path, _, _ in extra:
             if source == kind:
                 with client.open_input_file(path) as src:
-                    yield from parquet(src, path).iter_batches(
-                        batch_size=2048 if kind == "division_boundary" else 32768,
-                        columns=columns, use_threads=False)
+                    data = parquet(src, path)
+                    if kind == "division_area":
+                        # Most polygons describe local administrative units.
+                        # Avoid reading those geometry groups from object storage.
+                        kinds = pa.array(sorted(divisions.CAPITAL_OF))
+                        for group in range(data.num_row_groups):
+                            subtypes = data.read_row_group(group, columns=["subtype"])["subtype"]
+                            keep = pc.is_in(subtypes, value_set=kinds)
+                            if pc.any(keep).as_py():
+                                table = data.read_row_group(group, columns=columns, use_threads=False)
+                                yield from table.filter(keep).to_batches()
+                    else:
+                        yield from data.iter_batches(batch_size=2048 if kind == "division_boundary" else 32768,
+                                                     columns=columns, use_threads=False)
 
     attribution = "Overture Maps · © OpenStreetMap contributors (ODbL)"
     if extra:
-        print("Building country borders, cities and country names", flush=True)
+        print("Building country borders, territorial limits, cities and country names", flush=True)
         overlay = divisions.build(tmp, batches, args)
         print("Divisions", overlay, flush=True)
         attribution += " · Divisions contributors include geoBoundaries, Esri Community Maps and LINZ (CC BY 4.0)"
     else:
         overlay = {}
-    print(f"Reading {len(files)} partitions ({sum(i[2] for i in files)/2**30:.2f} GiB). "
-          f"Scratch available {shutil.disk_usage(args.scratch).free/2**30:.2f} GiB")
-    tiles = stage(args, client, files, args.scratch)
-    print(f"Building {len(tiles)} tiles")
+    if args.reuse_land:
+        layers = copy_land(source, tmp, args.levels, args.crs, prior)
+    else:
+        print(f"Reading {len(files)} partitions ({sum(i[2] for i in files)/2**30:.2f} GiB). "
+              f"Scratch available {shutil.disk_usage(args.scratch).free/2**30:.2f} GiB")
+        tiles = stage(args, client, files, args.scratch)
+        print(f"Building {len(tiles)} tiles")
+        layers = write_layers(tmp, args, tiles)
     return {"format_version": FORMAT_VERSION, "release": args.release,
-            "layers": write_layers(tmp, args, tiles), "divisions": overlay,
+            "layers": layers, "divisions": overlay,
             "perspective": args.perspective,
             "min_lake_km2": args.min_lake_km2, "min_river_width_m": args.min_river_width_m,
             "tile_degrees": TILE, "attribution": attribution}

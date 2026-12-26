@@ -16,9 +16,13 @@ The viewer shows the zoom level, current map scale and coordinate system beside 
 
 Add a WMS connection, select a layer and zoom to a covered area. A large extent may include gaps. Zoom in if detailed charts are missing. WMS returns PNG images up to 4096 × 4096 pixels in EPSG:3857, EPSG:4326 or CRS:84. WMTS serves 256 × 256 PNGs on the `WebMercatorQuad` grid at zoom levels 0–22 when enabled.
 
-If `/layers` advertises `overview` for a layer, append `&ENC_OVERVIEW=true` to WMS GetMap or WMTS GetTile requests and their corresponding GetFeatureInfo requests. This adds the [offline world background and out-of-scale cell extents](basemap.md). The built-in viewer enables it automatically. Omit the parameter for the original chart-only rendering.
+The independent **World basemap** appears in GetCapabilities and `/layers` with kind `Basemap` when published. Request it with WMS `LAYERS=basemap&STYLES=day` or WMTS `LAYER=basemap&STYLE=day`. Use the configured ID if renamed. It accepts day, dusk and night palettes and has no GetFeatureInfo or OGC API Features. [Try a world tile](http://127.0.0.1:8080/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&LAYER=basemap&STYLE=day&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILECOL=0&TILEROW=0&FORMAT=image/png).
 
-When `overview.divisions` is true, [four independent switches](presentation-api.md#control-the-offline-basemap) control land borders, maritime borders, country names and cities. All four are enabled by default with the overview.
+WMS draws in request order. Use `LAYERS=basemap,local&STYLES=day,day` to put charts on top. Reversing the order covers the chart with the opaque world map. For object details specify only chart IDs in `QUERY_LAYERS`. WMTS clients can stack separate tile layers.
+
+If `/layers` advertises `overview` for an S-57 layer, append `&ENC_OVERVIEW=true` to WMS GetMap or WMTS GetTile requests and their corresponding GetFeatureInfo requests. This adds the [offline world background and out-of-scale cell extents](basemap.md). The built-in chart viewer enables it automatically. Without this flag, adding the independent layer leaves chart eligibility unchanged and draws no cell boxes.
+
+When `overview.divisions` is true, [four independent switches](presentation-api.md#control-the-offline-basemap) control land borders, maritime borders, country names and cities. All four are enabled by default with the overview. Shared maritime borders appear at all zooms. Outer territorial limits appear from zoom 5 (or equivalent WMS horizontal resolution).
 
 The following WMS 1.3.0 request covers part of NOAA cell US5NY1BH. For EPSG:4326, WMS 1.3.0 takes latitude first. WMS 1.1.1 and CRS:84 use longitude first.
 
