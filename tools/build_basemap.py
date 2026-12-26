@@ -9,6 +9,7 @@ import os
 import shutil
 import sqlite3
 import time
+from uuid import uuid4
 from collections import defaultdict
 from concurrent import futures
 from pathlib import Path
@@ -24,6 +25,9 @@ from dotenv import dotenv_values
 from pyarrow import fs
 from pyproj import Transformer
 
+import basemap_divisions as divisions
+
+FORMAT_VERSION = 1
 # Scale denominator (inclusive lower bound), coverage simplification in degrees.
 LEVELS = {"world": (100_000_000, .2), "coarse": (25_000_000, .05),
           "medium": (5_000_000, .01), "fine": (500_000, .001),
@@ -31,7 +35,7 @@ LEVELS = {"world": (100_000_000, .2), "coarse": (25_000_000, .05),
 DEFAULT_LEVELS = ("world", "coarse", "medium", "fine", "detailed")
 GEOGRAPHIC = "EPSG:4326"
 MERCATOR = "EPSG:3857"
-WEB_LATITUDE = math.degrees(math.atan(math.sinh(math.pi)))
+WEB_LATITUDE = divisions.WEB_LATITUDE
 TILE = 2
 COLS = 360 // TILE
 
@@ -67,13 +71,13 @@ def storage(uri, env):
     return client, (loc.netloc + loc.path).rstrip("/")
 
 
-def inputs(client, root):
-    for kind in ("land", "water"):
-        prefix = f"{root}/theme=base/type={kind}"
+def inputs(client, root, theme="base"):
+    for kind in (("land", "water") if theme == "base" else ("division", "division_boundary")):
+        prefix = f"{root}/theme={theme}/type={kind}"
         files = sorted((f for f in client.get_file_info(fs.FileSelector(prefix, recursive=True))
                         if f.is_file and f.path.endswith(".parquet")), key=lambda f: f.path)
         if not files:
-            raise ValueError(f"Missing GeoParquet partitions for base/{kind}")
+            raise ValueError(f"Missing GeoParquet partitions for {theme}/{kind}")
         for f in files:
             yield kind, f.path, f.size, f.mtime_ns
 
@@ -138,6 +142,16 @@ def pieces(shapes):
                     yield idx, part.wkb
 
 
+def parquet(src, path):
+    data = pq.ParquetFile(src, pre_buffer=False)
+    geo = json.loads((data.schema_arrow.metadata or {}).get(b"geo", b"{}"))
+    geom = geo.get("columns", {}).get("geometry", {})
+    if geom.get("encoding") != "WKB" or (geom.get("crs") and
+            str(geom["crs"].get("id", {}).get("code")) not in ("4326", "CRS84")):
+        raise ValueError(f"Expected longitude/latitude GeoParquet WKB in {path}")
+    return data
+
+
 def stage_file(client, item, folder, args):
     kind, path, size, stamp = item
     signature = [1, path, size, stamp, TILE, args.min_lake_km2, args.min_river_width_m]
@@ -146,15 +160,9 @@ def stage_file(client, item, folder, args):
     key = hashlib.sha256(json.dumps(signature).encode()).hexdigest()
     name = folder / (key + ".sqlite")
     if not name.exists():
-        tmp = name.with_suffix(f".{os.getpid()}.partial")
-        tmp.unlink(missing_ok=True)
+        tmp = name.with_suffix(f".{uuid4().hex}.partial")
         with client.open_input_file(path) as src, sqlite3.connect(tmp) as db:
-            data = pq.ParquetFile(src, pre_buffer=False)
-            geo = json.loads((data.schema_arrow.metadata or {}).get(b"geo", b"{}"))
-            geom = geo.get("columns", {}).get("geometry", {})
-            if geom.get("encoding") != "WKB" or (geom.get("crs") and
-                    str(geom["crs"].get("id", {}).get("code")) not in ("4326", "CRS84")):
-                raise ValueError(f"Expected longitude/latitude GeoParquet WKB in {path}")
+            data = parquet(src, path)
             db.execute("PRAGMA journal_mode=OFF")
             db.execute("CREATE TABLE parts(tile INTEGER, geom BLOB)")
             for batch in data.iter_batches(batch_size=16384, use_threads=False,
@@ -191,6 +199,10 @@ def options():
                    help="Output CRS (default %(default)s). Use EPSG:4326 for polar coverage.")
     p.add_argument("--scratch", type=Path)
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--with-divisions", action="store_true",
+                   help="Include country land and maritime borders, country names and major cities")
+    p.add_argument("--perspective", type=str.upper, metavar="CC",
+                   help="Use a two-letter country perspective for Overture Divisions")
     p.add_argument("--min-lake-km2", type=float, help="Overture lake area cutoff (default 10)")
     p.add_argument("--min-river-width-m", type=float, help="Overture river width cutoff (default 100)")
     p.add_argument("--levels", default=",".join(DEFAULT_LEVELS),
@@ -210,6 +222,11 @@ def options():
         p.error("Missing --env-file")
     args.package = (not args.source.startswith(("s3:", "s3a:"))
                     and Path(args.source).suffix.lower() == ".gpkg")
+    if args.with_divisions and args.package:
+        p.error("Build divisions from an Overture release. Repacking preserves existing layers.")
+    if args.perspective is not None and not (args.with_divisions and len(args.perspective) == 2
+                                             and args.perspective.isascii() and args.perspective.isalpha()):
+        p.error("--perspective requires --with-divisions and a two-letter country code")
     if args.package and (args.min_lake_km2 is not None or args.min_river_width_m is not None):
         p.error("Water thresholds can only be changed when building from Overture")
     if args.min_lake_km2 is None:
@@ -446,7 +463,7 @@ def checkpoint(tid, sources, levels, directory):
     schema = pa.schema([("level", pa.string()), ("vertices", pa.int64()), ("wkb", pa.binary())])
     table = pa.Table.from_arrays([pa.array([r[i] for r in records], type=field.type)
                                   for i, field in enumerate(schema)], schema=schema)
-    tmp = path.with_suffix(f".{os.getpid()}.partial")
+    tmp = path.with_suffix(f".{uuid4().hex}.partial")
     with pa.ipc.new_file(str(tmp), schema, options=pa.ipc.IpcWriteOptions(compression="zstd", use_threads=False)) as writer:
         writer.write_table(table)
     tmp.replace(path)
@@ -500,12 +517,13 @@ def copy_levels(source, path, levels, crs):
         except (sqlite3.OperationalError, TypeError, ValueError) as exc:
             raise ValueError("Expected a GeoPackage created by build_basemap.py") from exc
     selected = {}
+    if report.get("format_version") != FORMAT_VERSION:
+        raise ValueError("Unsupported basemap format. Rebuild from Overture.")
     for name, (minimum, _) in levels.items():
         layer = "land_" + name
         if layer not in report["layers"]:
             raise ValueError(f"Source package lacks {layer}")
         original = report["layers"][layer]
-        # Read the actual layer CRS, including older packages with no CRS in the report.
         with pyogrio.open_arrow(source, layer=layer, use_pyarrow=True, batch_size=64) as (meta, reader):
             src = meta["crs"]
             if src not in (GEOGRAPHIC, MERCATOR):
@@ -520,6 +538,8 @@ def copy_levels(source, path, levels, crs):
                     writer.write(batch.column("tile_id"), batch.column("geom"), None)
                 selected[layer] = writer.stats(minimum, original["tolerance"])
     report["layers"] = selected
+    if report["divisions"]:
+        report["divisions"] = divisions.copy(source, path, levels, crs)
     return report
 
 
@@ -530,7 +550,7 @@ def validate(path, layers, crs):
         for layer, expected in layers.items():
             spec = db.execute("SELECT column_name, geometry_type_name, srs_id "
                               "FROM gpkg_geometry_columns WHERE table_name=?", (layer,)).fetchone()
-            if spec != ("geom", "MULTIPOLYGON", int(crs.split(":")[1])):
+            if spec != ("geom", divisions.geometry_type(layer).upper(), int(crs.split(":")[1])):
                 raise ValueError(f"Unexpected geometry column for {layer}")
             count = db.execute(f'SELECT count(*) FROM "rtree_{layer}_geom"').fetchone()[0]
             if count != expected["rows"] or not count:
@@ -560,13 +580,33 @@ def build_release(args, env, tmp):
     args.scratch.mkdir(parents=True, exist_ok=True)
     client, root = storage(args.source, env)
     files = list(inputs(client, root))
+    extra = list(inputs(client, root, "divisions")) if args.with_divisions else []
+
+    def batches(kind, columns):
+        for source, path, _, _ in extra:
+            if source == kind:
+                with client.open_input_file(path) as src:
+                    yield from parquet(src, path).iter_batches(
+                        batch_size=2048 if kind == "division_boundary" else 32768,
+                        columns=columns, use_threads=False)
+
+    attribution = "Overture Maps · © OpenStreetMap contributors (ODbL)"
+    if extra:
+        print("Building country borders, cities and country names", flush=True)
+        overlay = divisions.build(tmp, batches, args)
+        print("Divisions", overlay, flush=True)
+        attribution += " · Divisions contributors include geoBoundaries, Esri Community Maps and LINZ (CC BY 4.0)"
+    else:
+        overlay = {}
     print(f"Reading {len(files)} partitions ({sum(i[2] for i in files)/2**30:.2f} GiB). "
           f"Scratch available {shutil.disk_usage(args.scratch).free/2**30:.2f} GiB")
     tiles = stage(args, client, files, args.scratch)
     print(f"Building {len(tiles)} tiles")
-    return {"release": args.release, "layers": write_layers(tmp, args, tiles),
+    return {"format_version": FORMAT_VERSION, "release": args.release,
+            "layers": write_layers(tmp, args, tiles), "divisions": overlay,
+            "perspective": args.perspective,
             "min_lake_km2": args.min_lake_km2, "min_river_width_m": args.min_river_width_m,
-            "tile_degrees": TILE, "attribution": "Overture Maps · © OpenStreetMap contributors (ODbL)"}
+            "tile_degrees": TILE, "attribution": attribution}
 
 
 def main():
@@ -592,7 +632,7 @@ def main():
         db.execute("INSERT INTO basemap_metadata(metadata) VALUES (?)", (json.dumps(report),))
     db.close()
     print("Validating", report["layers"], flush=True)
-    validate(tmp, report["layers"], args.crs)
+    validate(tmp, {**report["layers"], **report["divisions"]}, args.crs)
     with tmp.open("rb") as handle:
         report["sha256"] = hashlib.file_digest(handle, "sha256").hexdigest()
     report.update(bytes=tmp.stat().st_size, seconds=round(time.monotonic() - start, 2))

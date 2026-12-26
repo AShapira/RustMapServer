@@ -413,7 +413,15 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
             }
             let content_type = info.as_ref().map_or("image/png", |q| q.format);
             let protected = requested.iter().any(|(name, _)| name == ogc::TEST);
-            if requested[0].1.overview && (protected || snapshot.holdings.basemap.is_none()) {
+            let style = &requested[0].1;
+            if style.overview
+                && (protected
+                    || snapshot
+                        .holdings
+                        .basemap
+                        .as_ref()
+                        .is_none_or(|base| style.divisions.is_some() && !base.has_divisions()))
+            {
                 return ogc_error(
                     version,
                     Error::new(
@@ -443,6 +451,7 @@ async fn serve(rt: Arc<Runtime>, raw: Option<String>, headers: HeaderMap, tile: 
                         cache::key(&[
                             &catalog.generation,
                             &holdings.basemap.as_ref().unwrap().fingerprint,
+                            &requested[0].1.divisions.unwrap_or_default().key(),
                         ])
                     } else {
                         catalog.generation
@@ -731,7 +740,7 @@ fn picture(
     let mut canvas = render::Canvas::new(map)?;
     let overview = holdings.basemap.as_ref().filter(|_| layers[0].1.overview);
     if let Some(base) = overview {
-        canvas.basemap(map, base)?;
+        canvas.basemap(map, base, layers[0].1.divisions.unwrap_or_default())?;
         // Paint under every eligible chart, including charts of other requested layers.
         for (name, _) in layers {
             canvas.cell_boxes(

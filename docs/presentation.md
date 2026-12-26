@@ -13,9 +13,15 @@ Open a layer and choose **Chart settings** at the top right. On small screens, l
 3. Pick **Depth units** and enter the **Safety contour** in those units. Check the unit next to the input. Changing units converts the values already entered.
 4. Choose **Apply**. Click a chart object to check its cell’s safety contour. Use **Cancel**, the close button or Escape to discard edits before applying.
 
-The **Profile** menu appears when the operator has supplied additional settings. Selecting a profile fills the entire form. The **Standard** and **All** detail buttons clear object overrides and keep your depth and text choices. **Custom** opens the object list. The day, dusk and night palettes are always available above the map.
+The **Profile** menu appears when the operator has supplied additional settings. Selecting a profile fills the chart settings. The **Standard** and **All** detail buttons clear object overrides and keep your depth and text choices. **Custom** opens the object list. The day, dusk and night palettes are always available above the map.
 
 The browser remembers applied settings for this viewer path and layer when local storage is available. They carry over when you switch between a single image and tiles. A change to the server's default values clears the saved selection on the next load. Other browsers and other layers have their own settings.
+
+## Show borders and names
+
+When the [offline basemap](basemap.md) includes Overture Divisions, open **Chart settings → Basemap**. Select **Land borders**, **Maritime borders**, **Country names** and **Cities** independently, then choose **Apply**. The browser remembers these choices separately from chart profiles. **Chart place names** controls labels inside the nautical chart.
+
+Solid lines show land borders, dashed lines show maritime borders and dots mark disputed boundaries. Capital cities have a ring marker. Zoom in for more city names or zoom out to see countries. The viewer leaves out names that would overlap. Chart coverage takes priority over the background.
 
 ## Understand the depth colours
 

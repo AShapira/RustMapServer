@@ -1,6 +1,6 @@
 use ab_glyph::{point, Font, FontRef, ScaleFont};
 use std::sync::OnceLock;
-use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
+use tiny_skia::{Color, Mask, Paint, Pixmap, Rect, Transform};
 
 fn font(bold: bool) -> &'static FontRef<'static> {
     static FONTS: OnceLock<[FontRef<'static>; 2]> = OnceLock::new();
@@ -12,12 +12,20 @@ fn font(bold: bool) -> &'static FontRef<'static> {
     })[bold as usize]
 }
 
-fn width(text: &str, size: f32, bold: bool) -> f32 {
+pub(super) fn width(text: &str, size: f32, bold: bool) -> f32 {
     let font = font(bold).as_scaled(size);
     text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum()
 }
 
-fn draw(image: &mut Pixmap, text: &str, x: f32, y: f32, size: f32, bold: bool, color: Color) {
+pub(super) fn draw(
+    image: &mut Pixmap,
+    text: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    bold: bool,
+    color: Color,
+) {
     let font = font(bold).as_scaled(size);
     let mut x = x;
     let w = image.width();
@@ -40,13 +48,34 @@ fn draw(image: &mut Pixmap, text: &str, x: f32, y: f32, size: f32, bold: bool, c
             let index = ((py as usize * w as usize) + px as usize) * 4;
             let dest = &mut image.data_mut()[index..index + 4];
             let alpha = (coverage * (source.alpha() as f32)).round() as u16;
-            for (out, src) in
-                dest.iter_mut()
-                    .zip([source.red(), source.green(), source.blue(), 255])
-            {
-                *out = ((src as u16 * alpha + (*out as u16) * (255 - alpha) + 127) / 255) as u8;
-            }
+            blend(dest, [source.red(), source.green(), source.blue()], alpha);
         });
+    }
+}
+
+fn blend(dest: &mut [u8], [r, g, b]: [u8; 3], alpha: u16) {
+    for (out, src) in dest.iter_mut().zip([r, g, b, 255]) {
+        *out = ((src as u16 * alpha + (*out as u16) * (255 - alpha) + 127) / 255) as u8;
+    }
+}
+
+pub(super) fn stamp(image: &mut Pixmap, mask: &Mask, x: i32, y: i32, ink: [u8; 3]) {
+    let width = image.width() as i32;
+    let height = image.height() as i32;
+    let start = (-x).max(0);
+    let end = (width - x).min(mask.width() as i32);
+    if start >= end {
+        return;
+    }
+    for dy in (-y).max(0)..(height - y).min(mask.height() as i32) {
+        let row = &mask.data()[dy as usize * mask.width() as usize..];
+        let offset = (((y + dy) * width + x + start) * 4) as usize;
+        let pixels = image.data_mut()[offset..].as_chunks_mut::<4>().0;
+        for (&coverage, pixel) in row[start as usize..end as usize].iter().zip(pixels) {
+            if coverage != 0 {
+                blend(pixel, ink, u16::from(coverage));
+            }
+        }
     }
 }
 

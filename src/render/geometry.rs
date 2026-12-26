@@ -7,7 +7,7 @@ const RADIUS: f64 = 6_378_137.;
 const PAD: f64 = 160.0;
 
 impl Crs {
-    fn convert(self, [x, y]: [f64; 2], target: Self) -> [f64; 2] {
+    pub(super) fn convert(self, [x, y]: [f64; 2], target: Self) -> [f64; 2] {
         match (self, target) {
             (Self::Geographic, Self::Mercator) => [
                 RADIUS * x.to_radians(),
@@ -65,7 +65,7 @@ impl Map {
         metres_per_pixel.abs() / 0.00028
     }
 
-    fn to_pixel(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+    pub(super) fn to_pixel(&self, [x, y]: [f64; 2]) -> [f64; 2] {
         let [w, s, e, n] = self.bbox;
         [
             ((x - w) / (e - w) * self.width as f64).clamp(-1e15, 1e15),
@@ -73,7 +73,7 @@ impl Map {
         ]
     }
 
-    fn clip_rect(&self) -> [f64; 4] {
+    pub(super) fn clip_rect(&self) -> [f64; 4] {
         [
             -PAD,
             -PAD,

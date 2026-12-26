@@ -46,6 +46,7 @@ pub(crate) fn revision() -> &'static Key {
             include_bytes!("render/conditional.rs"),
             include_bytes!("render/geometry.rs"),
             include_bytes!("render/labels.rs"),
+            include_bytes!("render/places.rs"),
             include_bytes!("render/topology.rs"),
             include_bytes!("../Cargo.lock"),
             include_bytes!("../portrayal/upstream/chartsymbols.xml"),

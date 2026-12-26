@@ -183,7 +183,8 @@ pub(super) fn routes(
         let mut summary = json!({"id":layer.name,"title":layer.title,"bounds":layer.bounds,"count":entries.len(),"kind":kind,
             "features":features && layer.name != ogc::TEST});
         if let Some(base) = h.basemap.as_ref().filter(|_| layer.name != ogc::TEST) {
-            summary["overview"] = json!({"attribution":base.config.attribution, "scale_multiplier":base.config.scale_multiplier});
+            summary["overview"] = json!({"attribution":base.config.attribution, "scale_multiplier":base.config.scale_multiplier,
+                                         "divisions":base.has_divisions()});
         }
         list.push(summary.clone());
         cells.insert(

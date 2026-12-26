@@ -519,7 +519,7 @@ if(site?.layer.features){
 }
 const {setupPresentation,formatDepth}=await import('./presentation.js');
 const specification=await fetchChart('presentation').then(r=>{if(!r.ok)throw Error('Presentation unavailable');return r.json()});
-const presentation=setupPresentation(specification,await dictionary,site?.layer.id||(iho?'enc_s63_test':'enc'),draw);
+const presentation=setupPresentation(specification,await dictionary,site?.layer.id||(iho?'enc_s63_test':'enc'),draw,overview?.divisions);
 setPlace();new ResizeObserver(draw).observe(map);
 }
 start().catch(()=>{

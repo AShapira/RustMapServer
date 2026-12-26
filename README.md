@@ -21,7 +21,7 @@ Open [the layer directory](http://127.0.0.1:8080/) and select **Open viewer** fo
 
 ## Documentation
 
-- [Offline world basemap and chart extents](docs/basemap.md)
+- [Offline world basemap, borders, city and country names, and chart extents](docs/basemap.md)
 - [Viewer guide](docs/presentation.md) · [GIS connections and queries](docs/services.md) · [Display profiles and API](docs/presentation-api.md)
 - [Deployment and offline use](docs/deployment.md) · [Compose](deploy/compose/README.md) · [Helm](deploy/helm/rustmapserver/README.md) · [Operations](docs/operations.md)
 - [Build from source](docs/source.md) · [Command line](docs/command-line.md) · [Verification](docs/offline-checks.md) · [Presentation design](docs/presentation-design.md)

@@ -81,6 +81,49 @@ def exercise_presentation(page, base):
     page.set_viewport_size({"width": 1280, "height": 720})
 
 
+def exercise_divisions(page, wmts):
+    ready = "document.querySelector('#meter').style.width==='0px' && document.querySelector('#stats').innerText"
+    page.click("#chartSettings")
+    for name in ("land_borders", "maritime_borders", "country_names", "cities"):
+        assert page.is_checked("#enc-overview_" + name)
+    page.click("#enc-overview_cities")
+    page.click("#cancelSettings")
+    page.click("#chartSettings")
+    assert page.is_checked("#enc-overview_cities")
+    page.click("#enc-overview_maritime_borders")
+    page.click("#advancedSettings")
+    page.click("#tab-Basemap")
+    assert not page.is_checked("#enc-overview_maritime_borders")
+    page.fill("#settingsSearch", "country names")
+    assert page.is_checked("#enc-overview_country_names")
+    assert not page.is_visible("#enc-overview_cities")
+
+    def selected(request):
+        query = parse_qs(urlsplit(request.url).query)
+        return {k: v for k, v in query.items() if k.startswith("ENC_OVERVIEW")}
+
+    expected = {"ENC_OVERVIEW": ["true"], "ENC_OVERVIEW_MARITIME_BORDERS": ["false"]}
+    with page.expect_request(lambda r: selected(r) == expected):
+        page.click("#applySettings")
+    page.wait_for_function(ready)
+    if wmts:
+        with page.expect_request(lambda r: "GetMap" in r.url and selected(r) == expected):
+            page.click("#wms")
+        page.wait_for_function(ready)
+    with page.expect_request(lambda r: "GetFeatureInfo" in r.url) as request:
+        page.click("#chart")
+    assert selected(request.value) == expected
+    page.reload()
+    page.wait_for_function(ready)
+    page.click("#chartSettings")
+    assert not page.is_checked("#enc-overview_maritime_borders")
+    assert page.is_checked("#enc-overview_cities")
+    with page.expect_request(lambda r: selected(r) == {"ENC_OVERVIEW": ["true"]}):
+        page.click("#restoreSettings")
+    page.wait_for_function(ready)
+    assert not page.inner_text("#msg")
+
+
 def exercise_boxes(page, data):
     page.click("#world")
     ready = "document.querySelector('#meter').style.width==='0px'"
@@ -202,6 +245,8 @@ def exercise(page, base):
         page.wait_for_function("document.querySelector('#meter').style.width==='0px'")
         assert page.locator("#searchToggle").is_visible() == (site["features"] and not sample)
         assert not page.inner_text("#msg")
+        if overview and overview["divisions"]:
+            exercise_divisions(page, site["wmts"])
         if overview:
             exercise_boxes(page, data)
         for cell in cells[:2]:

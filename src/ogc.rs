@@ -3,7 +3,7 @@ pub mod info;
 pub use capabilities::{document, Layer};
 
 use crate::presentation::{DisplaySettings, Presentation};
-use crate::render::{Crs, Map, Palette};
+use crate::render::{Crs, Divisions, Map, Palette};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -127,8 +127,46 @@ impl Query {
 
 pub struct Style {
     pub overview: bool,
+    pub divisions: Option<Divisions>,
     pub palette: Palette,
     pub settings: Arc<DisplaySettings>,
+}
+
+const OVERLAYS: [&str; 4] = [
+    "ENC_OVERVIEW_LAND_BORDERS",
+    "ENC_OVERVIEW_MARITIME_BORDERS",
+    "ENC_OVERVIEW_COUNTRY_NAMES",
+    "ENC_OVERVIEW_CITIES",
+];
+
+pub(crate) fn overview_parameter(key: &str) -> bool {
+    key == "ENC_OVERVIEW" || OVERLAYS.contains(&key)
+}
+
+fn overview_options(q: &Query) -> Result<(bool, Option<Divisions>)> {
+    let flag = |key, default| match q.get(key).map(str::to_ascii_lowercase).as_deref() {
+        None => Ok(default),
+        Some("true" | "1") => Ok(true),
+        Some("false" | "0") => Ok(false),
+        _ => Err(Error::invalid(key)),
+    };
+    let enabled = flag("ENC_OVERVIEW", false)?;
+    if !OVERLAYS.iter().any(|k| q.get(k).is_some()) {
+        return Ok((enabled, None));
+    }
+    if !enabled {
+        return Err(Error::invalid("ENC_OVERVIEW"));
+    }
+    let [land, maritime, countries, cities] = OVERLAYS.map(|k| flag(k, true));
+    Ok((
+        true,
+        Some(Divisions {
+            land: land?,
+            maritime: maritime?,
+            countries: countries?,
+            cities: cities?,
+        }),
+    ))
 }
 pub enum Operation {
     Capabilities,
@@ -195,18 +233,10 @@ fn style(
     let settings = profiles
         .resolve(profile, &q.0, today)
         .map_err(|reason| Error::new("InvalidParameterValue", "ENC", reason))?;
-    let overview = match q
-        .get("ENC_OVERVIEW")
-        .unwrap_or("false")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "true" | "1" => true,
-        "false" | "0" => false,
-        _ => return Err(Error::invalid("ENC_OVERVIEW")),
-    };
+    let (overview, divisions) = overview_options(q)?;
     Ok(Style {
         overview,
+        divisions,
         palette,
         settings: Arc::new(settings),
     })

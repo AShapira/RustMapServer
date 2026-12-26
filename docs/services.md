@@ -18,6 +18,8 @@ Add a WMS connection, select a layer and zoom to a covered area. A large extent 
 
 If `/layers` advertises `overview` for a layer, append `&ENC_OVERVIEW=true` to WMS GetMap or WMTS GetTile requests and their corresponding GetFeatureInfo requests. This adds the [offline world background and out-of-scale cell extents](basemap.md). The built-in viewer enables it automatically. Omit the parameter for the original chart-only rendering.
 
+When `overview.divisions` is true, [four independent switches](presentation-api.md#control-the-offline-basemap) control land borders, maritime borders, country names and cities. All four are enabled by default with the overview.
+
 The following WMS 1.3.0 request covers part of NOAA cell US5NY1BH. For EPSG:4326, WMS 1.3.0 takes latitude first. WMS 1.1.1 and CRS:84 use longitude first.
 
 ```sh

@@ -19,6 +19,19 @@ These settings control onshore chart display. Safety contour and safety depth ar
 
 The class list describes the bundled portrayal tables. A given layer can contain a subset. File-mode viewers use `GET /metadata` for human-readable names. `GetCapabilities` advertises the three palette styles and all named profiles for each accessible layer.
 
+## Control the offline basemap
+
+Check `layer.overview` in `GET /cells/{id}` or the corresponding layer in `GET /layers`. When present, use `ENC_OVERVIEW=true` to request the [offline basemap and chart boxes](basemap.md). When `overview.divisions` is true, the following independent switches default to true with the basemap enabled.
+
+| Parameter | Content |
+| --- | --- |
+| `ENC_OVERVIEW_LAND_BORDERS` | Country borders on land |
+| `ENC_OVERVIEW_MARITIME_BORDERS` | Maritime country boundaries |
+| `ENC_OVERVIEW_COUNTRY_NAMES` | Country names at overview scales |
+| `ENC_OVERVIEW_CITIES` | Major cities and capitals, including their markers |
+
+For example, append `&ENC_OVERVIEW=true&ENC_OVERVIEW_MARITIME_BORDERS=false` to a WMS GetMap or WMTS GetTile request. Send the same options for GetFeatureInfo. Boolean values accept `true`, `false`, `1` and `0`. An explicit switch requires both `ENC_OVERVIEW=true` and a package with Divisions. Otherwise the service returns an invalid parameter error. The switches are independent of chart profiles.
+
 ## Configure the server
 
 Add this optional top-level section to the YAML file. In Helm put it under `config.presentation`. Restart after changing the configuration.

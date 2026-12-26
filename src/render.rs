@@ -1,11 +1,12 @@
 //! Raster chart portrayal. All symbols and fonts are bundled; requests only allocate RAM.
 mod basemap;
-pub use basemap::Basemap;
+pub use basemap::{Basemap, Divisions};
 mod catalogue;
 mod conditional;
 mod geometry;
 pub mod identify;
 mod labels;
+mod places;
 #[cfg(test)]
 mod reference_tests;
 mod topology;

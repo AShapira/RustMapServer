@@ -1,24 +1,30 @@
-//! Read only the selected land level. Each concurrent draw owns its OGR cursor.
-use super::{geometry::Projection, Canvas, Crs, Map, Palette};
+//! Read only the selected land and boundary levels. Each concurrent draw owns its OGR cursor.
+use super::{
+    geometry::{clip_segment, Projection},
+    places::Places,
+    Canvas, Crs, Map, Palette,
+};
 use crate::{
     cache::Key,
     chart::{self, CellMeta, Geometry},
     config::Overview,
 };
 use gdal::{
-    vector::{LayerAccess, LayerCaps, OGRwkbGeometryType},
+    vector::{Feature, Layer, LayerAccess, LayerCaps, OGRwkbGeometryType as Wkb},
     Dataset, DatasetOptions, GdalOpenFlags,
 };
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs::File, sync::Mutex};
 use tiny_skia::{
-    ColorU8, FillRule, Mask, Paint, PathBuilder, PremultipliedColorU8, Stroke, Transform,
+    ColorU8, FillRule, Mask, Paint, PathBuilder, PremultipliedColorU8, Stroke, StrokeDash,
+    Transform,
 };
 
 pub struct Basemap {
     pub config: Overview,
     pub fingerprint: Key,
-    layer_crs: HashMap<String, Crs>,
+    crs: Crs,
+    places: Option<Places>,
     readers: Mutex<Vec<Dataset>>,
 }
 
@@ -35,36 +41,129 @@ fn open(cfg: &Overview) -> Result<Dataset, String> {
     .map_err(|e| format!("Cannot open overview GeoPackage: {e}"))
 }
 
+#[derive(Copy, Clone)]
+pub struct Divisions {
+    pub land: bool,
+    pub maritime: bool,
+    pub countries: bool,
+    pub cities: bool,
+}
+
+impl Default for Divisions {
+    fn default() -> Self {
+        Self {
+            land: true,
+            maritime: true,
+            countries: true,
+            cities: true,
+        }
+    }
+}
+
+impl Divisions {
+    pub fn key(self) -> [u8; 4] {
+        [self.land, self.maritime, self.countries, self.cities].map(u8::from)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Metadata {
+    format_version: u32,
+    crs: String,
+    layers: HashMap<String, LayerStats>,
+    divisions: HashMap<String, LayerStats>,
+}
+
+#[derive(serde::Deserialize)]
+struct LayerStats {
+    rows: u64,
+}
+
+fn metadata(ds: &Dataset) -> Option<Metadata> {
+    let mut layer = ds.layer_by_name("basemap_metadata").ok()?;
+    let row = layer.features().next()?;
+    let data = row
+        .field_as_string(row.field_index("metadata").ok()?)
+        .ok()??;
+    serde_json::from_str(&data).ok()
+}
+
+fn border_name(land: &str) -> String {
+    land.replacen("land_", "borders_", 1)
+}
+
 impl Basemap {
+    pub fn has_divisions(&self) -> bool {
+        self.places.is_some()
+    }
+
     pub fn load(cfg: &Overview) -> Result<Self, String> {
         let ds = open(cfg)?;
-        let mut layer_crs = HashMap::new();
-        for level in &cfg.levels {
-            let name = &level.layer;
+        let meta = metadata(&ds)
+            .filter(|m| m.format_version == 1)
+            .ok_or("Unsupported basemap format. Rebuild with tools/build_basemap.py")?;
+        let crs = match meta.crs.as_str() {
+            "EPSG:3857" => Crs::Mercator,
+            "EPSG:4326" => Crs::Geographic,
+            _ => return Err("Basemap requires EPSG:3857 or EPSG:4326".into()),
+        };
+        let check = |name: &str, kind, fields: &[&str]| -> Result<Layer<'_>, String> {
             let layer = ds
                 .layer_by_name(name)
                 .map_err(|_| format!("Missing overview layer {name}"))?;
-            if !matches!(
-                layer.defn().geometry_type(),
-                OGRwkbGeometryType::wkbMultiPolygon | OGRwkbGeometryType::wkbPolygon
-            ) || !layer.has_capability(LayerCaps::OLCFastSpatialFilter)
+            if layer.defn().geometry_type() != kind
+                || !layer.has_capability(LayerCaps::OLCFastSpatialFilter)
             {
                 return Err(format!(
-                    "Overview layer {name} requires polygons and a spatial index"
+                    "Overview layer {name} requires the correct geometry type and spatial index"
                 ));
             }
-            let authority = layer.spatial_ref().and_then(|s| s.authority().ok());
-            let crs = match authority.as_deref() {
-                Some("EPSG:3857") => Crs::Mercator,
-                Some("EPSG:4326") => Crs::Geographic,
-                _ => {
-                    return Err(format!(
-                        "Overview layer {name} requires EPSG:3857 or EPSG:4326"
-                    ))
-                }
+            if layer
+                .spatial_ref()
+                .and_then(|s| s.authority().ok())
+                .as_ref()
+                != Some(&meta.crs)
+            {
+                return Err(format!(
+                    "Overview layer {name} must match the package CRS (EPSG:3857 or EPSG:4326)"
+                ));
+            }
+            let stats = if kind == Wkb::wkbMultiPolygon {
+                &meta.layers
+            } else {
+                &meta.divisions
             };
-            layer_crs.insert(name.clone(), crs);
+            if stats
+                .get(name)
+                .is_none_or(|s| s.rows == 0 || s.rows != layer.feature_count())
+            {
+                return Err(format!("Missing or inconsistent metadata for {name}"));
+            }
+            for field in fields {
+                layer
+                    .defn()
+                    .field_index(field)
+                    .map_err(|_| format!("Missing {name}.{field}"))?;
+            }
+            Ok(layer)
+        };
+        for level in &cfg.levels {
+            check(&level.layer, Wkb::wkbMultiPolygon, &[])?;
+            if !meta.divisions.is_empty() {
+                check(
+                    &border_name(&level.layer),
+                    Wkb::wkbMultiLineString,
+                    &["maritime", "disputed"],
+                )?;
+            }
         }
+        let places = if meta.divisions.is_empty() {
+            None
+        } else {
+            let cities = check("cities", Wkb::wkbPoint, &[])?;
+            let countries = check("countries", Wkb::wkbPoint, &[])?;
+            Some(Places::load(cities, countries, crs)?)
+        };
         let mut digest = Sha256::new();
         digest.update(serde_json::to_vec(cfg).map_err(|e| e.to_string())?);
         let mut file = File::open(&cfg.coastline).map_err(|e| e.to_string())?;
@@ -72,19 +171,18 @@ impl Basemap {
         Ok(Self {
             config: cfg.clone(),
             fingerprint: digest.finalize().into(),
-            layer_crs,
+            crs,
+            places,
             readers: Mutex::new(vec![ds]),
         })
     }
 
-    fn land(&self, map: &Map, mask: &mut Mask) -> Result<(), String> {
-        // All metatiles at one Mercator zoom must select the same coastline,
-        // including neighboring rows at different latitudes.
-        let scale = match map.crs {
-            Crs::Mercator => (map.bbox[2] - map.bbox[0]) / map.width as f64 / 0.00028,
-            Crs::Geographic => map.scale(),
-        };
-        let name = self.config.layer(scale);
+    fn visit(
+        &self,
+        map: &Map,
+        name: &str,
+        mut draw: impl FnMut(&Feature<'_>, f64) -> Result<(), String>,
+    ) -> Result<(), String> {
         let reader = self.readers.lock().unwrap().pop();
         let reader = match reader {
             Some(r) => r,
@@ -92,7 +190,7 @@ impl Basemap {
         };
         let mut layer = reader.layer_by_name(name).map_err(|e| e.to_string())?;
         // Query the R-tree in its native units, including wrapped metatiles.
-        let source = self.layer_crs[name];
+        let source = self.crs;
         let edge = match source {
             Crs::Geographic => 180.,
             Crs::Mercator => crate::ogc::WEB_EDGE,
@@ -109,21 +207,7 @@ impl Basemap {
             unsafe { gdal_sys::CPLErrorReset() };
             layer.set_spatial_filter_rect(west, s, east, n);
             for feature in layer.features() {
-                let geom = feature.geometry().ok_or("Missing overview geometry")?;
-                chart::flatten(geom, &mut |g| {
-                    if let Geometry::Polygon(poly) = g {
-                        if let Some(path) = map.land_path(&poly, source, shift) {
-                            // Shared edges must be opaque on both sides. Supersample the union
-                            // once, rather than blending each tile against the ocean.
-                            mask.fill_path(
-                                &path,
-                                FillRule::EvenOdd,
-                                false,
-                                Transform::from_scale(2., 2.),
-                            );
-                        }
-                    }
-                })?;
+                draw(&feature, shift)?;
             }
             // SAFETY: no borrowed data crosses the thread-local error query.
             if unsafe { gdal_sys::CPLGetLastErrorType() } >= gdal_sys::CPLErr::CE_Failure {
@@ -151,10 +235,31 @@ fn colors(palette: Palette) -> ([u8; 3], [u8; 3], [u8; 3]) {
 }
 
 impl Canvas {
-    pub fn basemap(&mut self, map: &Map, base: &Basemap) -> Result<(), String> {
+    pub fn basemap(&mut self, map: &Map, base: &Basemap, options: Divisions) -> Result<(), String> {
+        // Use one generalization level across all rows at a Mercator zoom.
+        let scale = match map.crs {
+            Crs::Mercator => (map.bbox[2] - map.bbox[0]) / map.width as f64 / 0.00028,
+            Crs::Geographic => map.scale(),
+        };
+        let name = base.config.layer(scale);
         let mut mask =
             Mask::new(map.width * 2, map.height * 2).ok_or("Cannot allocate overview mask")?;
-        base.land(map, &mut mask)?;
+        base.visit(map, name, |feature, shift| {
+            let geom = feature.geometry().ok_or("Missing overview geometry")?;
+            chart::flatten(geom, &mut |g| {
+                if let Geometry::Polygon(poly) = g {
+                    if let Some(path) = map.land_path(&poly, base.crs, shift) {
+                        // Supersample the union once to keep shared tile edges opaque.
+                        mask.fill_path(
+                            &path,
+                            FillRule::EvenOdd,
+                            false,
+                            Transform::from_scale(2., 2.),
+                        );
+                    }
+                }
+            })
+        })?;
         let (sea, land, _) = colors(map.palette);
         let shades: [PremultipliedColorU8; 5] = std::array::from_fn(|i| {
             let mix = |j: usize| ((sea[j] as usize * (4 - i) + land[j] as usize * i) / 4) as u8;
@@ -177,7 +282,101 @@ impl Canvas {
                 *pixel = shades[sum / 255];
             }
         }
+        drop(mask);
+        if let Some(places) = &base.places {
+            if options.land || options.maritime {
+                base.visit(map, &border_name(name), |feature, shift| {
+                    let flag = |field: &str| {
+                        feature
+                            .field_index(field)
+                            .and_then(|i| feature.field_as_integer(i))
+                            .map_err(|e| e.to_string())?
+                            .map(|v| v != 0)
+                            .ok_or_else(|| format!("Missing border {field}"))
+                    };
+                    let maritime = flag("maritime")?;
+                    if !(if maritime {
+                        options.maritime
+                    } else {
+                        options.land
+                    }) {
+                        return Ok(());
+                    }
+                    let disputed = flag("disputed")?;
+                    let geom = feature.geometry().ok_or("Missing border geometry")?;
+                    chart::flatten(geom, &mut |g| {
+                        if let Geometry::Line(line) = g {
+                            let pixels = line.into_iter().map(|[x, y]| {
+                                map.to_pixel(base.crs.convert([x + shift, y], map.crs))
+                            });
+                            self.border(map, pixels, maritime, disputed);
+                        }
+                    })
+                })?;
+            }
+            places.draw(&mut self.image, map, options);
+        }
         Ok(())
+    }
+
+    fn border(
+        &mut self,
+        map: &Map,
+        mut points: impl Iterator<Item = [f64; 2]>,
+        maritime: bool,
+        disputed: bool,
+    ) {
+        let Some(mut a) = points.next() else { return };
+        let (land, water) = match map.palette {
+            Palette::Day => ([121, 105, 98], [62, 113, 149]),
+            Palette::Dusk => ([186, 159, 139], [108, 153, 185]),
+            Palette::Night => ([144, 115, 116], [85, 127, 155]),
+        };
+        let [r, g, b] = if maritime { water } else { land };
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(r, g, b, 205);
+        let pattern = if disputed {
+            Some([1.4, 3.])
+        } else if maritime {
+            Some([5., 3.5])
+        } else {
+            None
+        };
+        let mut stroke = Stroke {
+            width: if maritime { 1. } else { 1.15 },
+            ..Default::default()
+        };
+        let bounds = map.clip_rect();
+        let mut distance = 0.;
+        let mut builder = PathBuilder::new();
+        let mut last = None;
+        // Clip before dashing long lines at high zoom. Carry the original dash
+        // phase through the clipped portions so adjacent metatiles agree.
+        for b in points {
+            if let Some([start, end]) = clip_segment(a, b, bounds) {
+                if last != Some(start) {
+                    if let Some(path) = std::mem::take(&mut builder).finish() {
+                        self.image
+                            .stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+                    }
+                    if let Some([on, off]) = pattern {
+                        let offset = distance
+                            + (f64::from(start[0]) - a[0]).hypot(f64::from(start[1]) - a[1]);
+                        stroke.dash =
+                            StrokeDash::new(vec![on, off], (offset % f64::from(on + off)) as f32);
+                    }
+                    builder.move_to(start[0], start[1]);
+                }
+                builder.line_to(end[0], end[1]);
+                last = Some(end);
+            }
+            distance += (a[0] - b[0]).hypot(a[1] - b[1]);
+            a = b;
+        }
+        if let Some(path) = builder.finish() {
+            self.image
+                .stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        }
     }
 
     pub fn cell_boxes(&mut self, map: &Map, cells: &[CellMeta], multiplier: f64) {

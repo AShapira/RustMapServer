@@ -33,12 +33,18 @@ const tips = {
   update_review: 'Orange marks show added or changed objects. Crossed marks show removals since the preceding update.'
 };
 const lists = ['show_groups','hide_groups','show_classes','hide_classes'];
-const sections = ['Depths','Objects','Text','Symbols','Accuracy','Dates','Updates'];
-
-export function setupPresentation(spec, dictionary, layer, redraw) {
+export function setupPresentation(spec, dictionary, layer, redraw, divisions=false) {
   const dialog = byId('presentation'), body = byId('settingsBody'), tabs = byId('settingsTabs');
   const search = byId('settingsSearch'), toggle = byId('chartSettings'), more = byId('advancedSettings');
   const key = 'enc-display.' + spec.version + '.' + location.pathname + '.' + layer;
+  const sections = ['Depths','Objects','Text','Symbols','Accuracy','Dates','Updates'];
+  if (divisions) sections.push('Basemap');
+  const overlays = divisions ? {
+    land_borders:'Land borders', maritime_borders:'Maritime borders',
+    country_names:'Country names', cities:'Cities'
+  } : {};
+  const allVisible = Object.fromEntries(Object.keys(overlays).map(k=>[k,true]));
+  let visible = clone(allVisible), pending;
   const defaults = spec.profiles[spec.default_profile], standard = spec.profiles.standard;
   const fields = Object.fromEntries(spec.fields.map(f => [f.key, f]));
   const groups = new Map(spec.groups.map(([id, name, on]) => [id, {name,on}]));
@@ -48,6 +54,9 @@ export function setupPresentation(spec, dictionary, layer, redraw) {
   let current = clone(defaults), draft, advanced = false, section = 'Depths';
   try {
     const saved = JSON.parse(localStorage.getItem(key));
+    for (const k of Object.keys(overlays)) {
+      if (typeof saved?.basemap?.[k]==='boolean') visible[k]=saved.basemap[k];
+    }
     if (saved && same(saved.defaults, defaults) && same(Object.keys(saved.value),Object.keys(defaults))
         && !invalid(saved.value) && lists.every(k => saved.value[k].every(id =>
           k.endsWith('groups') ? groups.has(id) : Object.hasOwn(spec.classes,id)))) current = saved.value;
@@ -109,14 +118,16 @@ export function setupPresentation(spec, dictionary, layer, redraw) {
       if (custom) custom.disabled=true;
     }
   }
-  function apply(value) {
+  function apply(value, basemap) {
     current = clone(value);
-    try {localStorage.setItem(key,JSON.stringify({defaults,value:current}));} catch { /* private browsing */ }
+    visible = clone(basemap);
+    try {localStorage.setItem(key,JSON.stringify({defaults,value:current,basemap:visible}));} catch { /* private browsing */ }
     dialog.close();
     redraw();
   }
   function open() {
     draft = clone(current);
+    pending = clone(visible);
     search.value = '';
     advanced = false;
     paint();
@@ -239,6 +250,18 @@ export function setupPresentation(spec, dictionary, layer, redraw) {
       }
     }
   }
+  function basemap(filter) {
+    for (const [id,label] of Object.entries(overlays)) {
+      if (!filter || ('basemap '+label.toLowerCase()).includes(filter)) {
+        checkbox(body,'overview_'+id,label,pending[id],v=>{pending[id]=v;});
+      }
+    }
+    if (filter) return;
+    const credits=node(body,'details');
+    node(credits,'summary','Border styles and map credits');
+    node(credits,'p','Solid lines mark land borders, dashed lines mark maritime borders and dotted lines indicate disputes. Names appear as space allows.','hint');
+    node(credits,'p','Overture Maps Divisions · © OpenStreetMap contributors (ODbL). Additional sources include geoBoundaries, Esri Community Maps contributors and Land Information New Zealand (CC BY 4.0).','hint');
+  }
   function paint() {
     dialog.classList.toggle('expanded',advanced);
     tabs.hidden = search.hidden = !advanced;
@@ -254,11 +277,15 @@ export function setupPresentation(spec, dictionary, layer, redraw) {
       node(body,'h3','Show on chart');
       groupToggle(body,'soundings','Depth soundings');
       groupToggle(body,'depth_contours','Depth contours');
-      checkbox(body,'names','Place names',textOn('names'),v=>setText('names',v));
+      checkbox(body,'names',divisions?'Chart place names':'Place names',textOn('names'),v=>setText('names',v));
       groupToggle(body,'aids','Buoys and beacons');
       groupToggle(body,'lights','Lights');
       node(body,'h3','Water depth');
       field('depth_units'); field('safety_contour');
+      if (divisions) {
+        node(body,'h3','Basemap');
+        basemap('');
+      }
     } else {
       for(const name of sections) {
         const b=button(tabs,name,()=>{section=name;search.value='';paint(); byId('tab-'+name).focus();});
@@ -267,6 +294,7 @@ export function setupPresentation(spec, dictionary, layer, redraw) {
         if (!q && name!==section) continue;
         const heading=node(body,'h3',name);
         if (name==='Objects') objects(q);
+        else if (name==='Basemap') basemap(q);
         else for (const f of spec.fields.filter(f=>f.section===name && f.type!=='list')) {
           if (!q || (f.key+' '+name+' '+f.label+' '+(tips[f.key]||'')).toLowerCase().includes(q)) field(f.key);
         }
@@ -276,6 +304,7 @@ export function setupPresentation(spec, dictionary, layer, redraw) {
         if (name==='Updates' && !q) node(body,'p','Review compares the latest correction file with the preceding state. A base file alone has no separate correction to review.','hint');
         if (heading===body.lastChild) heading.remove();
         if (!q) button(body,'Reset '+name.toLowerCase(),()=>{
+          if (name==='Basemap') pending=clone(allVisible);
           for (const f of spec.fields.filter(f=>f.section===name)) draft[f.key]=clone(defaults[f.key]);
           paint();
         },'minor');
@@ -287,15 +316,18 @@ export function setupPresentation(spec, dictionary, layer, redraw) {
   byId('serverDefaults').hidden=same(standard,defaults);
   toggle.onclick=open;
   byId('closeSettings').onclick=byId('cancelSettings').onclick=()=>dialog.close();
-  byId('applySettings').onclick=()=>apply(draft);
-  byId('restoreSettings').onclick=byId('standardNow').onclick=()=>apply(standard);
-  byId('serverDefaults').onclick=()=>{draft=clone(defaults);paint();};
+  byId('applySettings').onclick=()=>apply(draft,pending);
+  byId('restoreSettings').onclick=byId('standardNow').onclick=()=>apply(standard,allVisible);
+  byId('serverDefaults').onclick=()=>{draft=clone(defaults);pending=clone(allVisible);paint();};
   more.onclick=()=>{advanced=!advanced;search.value='';paint();};
   search.oninput=paint;
   dialog.addEventListener('keydown',e=>e.stopPropagation());
   return {
     params() {
       const out={};
+      for(const [k,on] of Object.entries(visible)){
+        if(!on) out['ENC_OVERVIEW_'+k.toUpperCase()]=false;
+      }
       for(const k of Object.keys(defaults)){
         if(!same(current[k],defaults[k])) out['ENC_'+k.toUpperCase()]=current[k] ?? '';
       }

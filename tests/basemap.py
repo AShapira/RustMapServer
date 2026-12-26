@@ -45,6 +45,7 @@ def fixture(root):
 
 def check_package(package, *, full=False, epsg=3857, clipped=True):
     stats = json.loads(package.with_suffix(".json").read_text())
+    assert stats["format_version"] == 1 and not stats["divisions"]
     assert stats["crs"] == f"EPSG:{epsg}"
     expected = ["land_world", "land_coarse", "land_medium", "land_fine", "land_detailed"]
     if full:
@@ -87,11 +88,6 @@ def check_levels(root):
                     "--crs", "EPSG:4326", "--levels", "world,coarse,medium,fine,detailed,full"],
                    check=True, stdout=subprocess.DEVNULL)
     check_package(original, full=True, epsg=4326, clipped=False)
-    # Simulate a legacy package, which only identifies the CRS in GeoPackage tables.
-    with sqlite3.connect(original) as db:
-        metadata = json.loads(db.execute("SELECT metadata FROM basemap_metadata").fetchone()[0])
-        del metadata["crs"]
-        db.execute("UPDATE basemap_metadata SET metadata=?", (json.dumps(metadata),))
     compact = root / "compact.gpkg"
     subprocess.run([sys.executable, BUILDER, "--source", original, "--output", compact],
                    check=True, stdout=subprocess.DEVNULL)
@@ -122,6 +118,105 @@ def check_levels(root):
                 same = db.execute(f"SELECT count(*) FROM main.{name} AS a JOIN original.{name} AS b "
                                   "ON a.fid=b.fid AND a.tile_id=b.tile_id AND a.geom=b.geom").fetchone()[0]
                 assert same == stats["layers"][name]["rows"]
+
+
+def division_fixture(root):
+    folder = root / "release/theme=divisions"
+
+    def write(kind, table):
+        output = folder / f"type={kind}/fixture.parquet"
+        output.parent.mkdir(parents=True)
+        geo = {"columns": {"geometry": {"encoding": "WKB"}}}
+        pq.write_table(table.replace_schema_metadata({"geo": json.dumps(geo)}), output)
+
+    def place(id, x, y, pop, rank, capital=None, kind="locality", english=None, wikidata=None, category="city"):
+        return dict(id=id, geometry=sh.Point(x, y).wkb, subtype=kind, country="CA",
+                    names=dict(primary=id, common={"en": english} if english else {}),
+                    population=pop, cartography={"prominence": rank}, wikidata=wikidata,
+                    capital_of_divisions=[{"subtype": capital}] if capital else None,
+                    **{"class": category})
+
+    records = [place("country", 1, 1, 50000000, None, kind="country", english="Nation"),
+               place("Capital", 2, 3, None, None, capital="country", category="town"),
+               place("Territory", 7, 4, 3000, 60, capital="dependency", category="village"),
+               place("District", 8, 4, 1500000, 90, category="borough"),
+               place("Unclassified", 9, 4, 1500000, 70, category=None),
+               place("Regional", 10, 4, 200000, 93),
+               place("Metropolis", 3, 1, 9000000, 91, english="Metro", wikidata="Q1"),
+               place("Duplicate", 3, 1, 9000000, 54, wikidata="Q1"),
+               place("Small", 4, 3, 500, 20), place("Remote", 5, 4, None, 80),
+               place("Polar", 30, 89, 450000, 79)]
+    table = pa.Table.from_pylist(records)
+    names = pa.struct([("primary", pa.string()), ("common", pa.map_(pa.string(), pa.string()))])
+    table = table.set_column(table.schema.get_field_index("names"), "names",
+                             pa.array([r["names"] for r in records], type=names))
+    write("division", table)
+
+    def border(id, points, rule=None, maritime=False, kind="country", disputed=False):
+        return dict(id=id, geometry=sh.LineString(points).wkb, subtype=kind,
+                    is_disputed=disputed, perspectives=dict(mode=rule, countries=["CA"]) if rule else None,
+                    **{"class": "maritime" if maritime else "land"})
+
+    write("division_boundary", pa.Table.from_pylist([
+        border("land", [(.5, 0), (.6, 1), (.5, 5)]),
+        border("maritime", [(1, 2), (5, 2)], maritime=True),
+        border("unknown", [(3, 0), (3, 4)], disputed=True),
+        border("excluded", [(4, 0), (4, 4)], "disputed_by", disputed=True),
+        border("included", [(4.5, 0), (4.5, 4)], "accepted_by", disputed=True),
+        border("regional", [(1, 1), (2, 1)], kind="region"),
+        border("seam", [(179, 40), (-179, 41)], maritime=True),
+        border("enclave", [(6, 5), (6.01, 5), (6, 5.01), (6, 5)]),
+        border("polar", [(31, 84), (31, 88)])]))
+
+
+def check_divisions(root):
+    division_fixture(root)
+    for name, source, flags in [
+            ("political", "release", ["--with-divisions", "--crs", "EPSG:4326"]),
+            ("projected", "political.gpkg", []),
+            ("back", "projected.gpkg", ["--crs", "EPSG:4326", "--levels", "world,detailed"]),
+            ("national", "release", ["--with-divisions", "--perspective", "ca"])]:
+        package = root / f"{name}.gpkg"
+        subprocess.run([sys.executable, BUILDER, "--source", root/source, "--output", package,
+                        *flags], check=True, stdout=subprocess.DEVNULL)
+        report = json.loads(package.with_suffix(".json").read_text())
+        assert report["perspective"] == ("CA" if name == "national" else None)
+        assert set(report["divisions"]) == {"cities", "countries"} | {
+            field.replace("land_", "borders_") for field in report["layers"]}
+        with sqlite3.connect(package) as db:
+            cities = set(db.execute("SELECT name,min_zoom,capital FROM cities"))
+            expected = {("Capital", 5, 1), ("Metro", 2, 0), ("Remote", 6, 0),
+                        ("Territory", 5, 1), ("Unclassified", 4, 0), ("Regional", 3, 0)}
+            if name == "political":
+                expected.add(("Polar", 6, 0))
+            assert cities == expected, cities
+            assert db.execute("SELECT name FROM countries").fetchall() == [("Nation",)]
+            flags = set(db.execute("SELECT source_id,maritime,disputed FROM borders_detailed"))
+            assert flags == {("unknown", 0, 1), ("land", 0, 0), ("maritime", 1, 0), ("seam", 1, 0),
+                             ("polar", 0, 0), ("enclave", 0, 0),
+                             ("included", 0, 0) if name == "national" else ("excluded", 0, 1)}
+            assert not db.execute("SELECT 1 FROM borders_world WHERE source_id='enclave'").fetchall()
+            for layer, stats in report["divisions"].items():
+                assert db.execute(f"SELECT count(*) FROM rtree_{layer}_geom").fetchone()[0] == stats["rows"]
+        geoms = sh.from_wkb(pyogrio.raw.read(package, layer="borders_detailed")[2])
+        assert all(g.bounds[2] - g.bounds[0] < (10 if report["crs"] == "EPSG:4326" else 1_200_000)
+                   for g in geoms)
+
+    legacy = root / "legacy.gpkg"
+    shutil.copy2(root / "world.gpkg", legacy)
+    with sqlite3.connect(legacy) as db:
+        metadata = json.loads(db.execute("SELECT metadata FROM basemap_metadata").fetchone()[0])
+        del metadata["format_version"]
+        db.execute("UPDATE basemap_metadata SET metadata=?", (json.dumps(metadata),))
+    for source, flags, message in [
+            (legacy, [], "Unsupported basemap format"),
+            (root / "release", ["--perspective", "CA"], "requires --with-divisions"),
+            (root / "release", ["--with-divisions", "--perspective", "ZZ"], "Unknown perspective"),
+            (root / "political.gpkg", ["--with-divisions"], "Build divisions from an Overture release")]:
+        output = root / "invalid.gpkg"
+        result = subprocess.run([sys.executable, BUILDER, "--source", source, "--output", output, *flags],
+                                capture_output=True, text=True)
+        assert result.returncode and message in result.stderr and not output.exists(), result.stderr
 
 
 def check_server(root, server, cell):
@@ -190,6 +285,25 @@ sources:
         assert all(image != ocean for image in projected[:3])
         polar = dict(request, BBOX="29,86,33,89")
         assert fetch(base, "wms", polar) == ocean
+        assert not catalog["layer"]["overview"]["divisions"]
+        fetch(base, "wms", dict(request, ENC_OVERVIEW_CITIES="true"), status=400)
+    for package in ["political.gpkg", "projected.gpkg"]:
+        with serve(server, root, config + overview.replace("world.gpkg", package), "") as base:
+            assert json.loads(fetch(base, "cells/chart"))["layer"]["overview"]["divisions"]
+            for service, q in [("wms", dict(request, BBOX="0,0,6,5", WIDTH=256)),
+                               ("wmts", dict(tile(1, 1, 6), LAYER="chart", ENC_OVERVIEW="true"))]:
+                keys = ["ENC_OVERVIEW_" + name for name in
+                        ("LAND_BORDERS", "MARITIME_BORDERS", "COUNTRY_NAMES", "CITIES")]
+                original = fetch(base, service, q)
+                assert original == fetch(base, service, dict(q, **dict.fromkeys(keys, "1")))
+                variants = [fetch(base, service, {**q, key: "false"}) for key in keys]
+                assert len(set(variants + [original])) == 5, (service, package)
+                assert original == fetch(base, service, q)
+                fetch(base, service, dict(q, ENC_OVERVIEW_CITIES="wrong"), status=400)
+                fetch(base, service, dict(q, ENC_OVERVIEW="0", ENC_OVERVIEW_CITIES="1"), status=400)
+                fetch(base, service, dict(q, ENC_OVERVIEW_BAD="1"), status=400)
+            assert not json.loads(fetch(base, "wms", dict(info, ENC_OVERVIEW_CITIES="0")))["features"]
+            assert fetch(base, "wmts", t) == plain
     for package in ["all.gpkg", "compact.gpkg", "restored.gpkg"]:
         with serve(server, root, config + overview.replace("world.gpkg", package), "") as base:
             assert [fetch(base, *r) for r in requests] == projected, package
@@ -204,13 +318,19 @@ sources:
         close = dict(tile(.4, .1, 17), LAYER="chart")
         assert fetch(base, "wmts", dict(close, ENC_OVERVIEW="true")) != fetch(base, "wmts", close)
     # Missing layers, unsupported coordinate systems and unindexed polygons must fail startup.
-    pyogrio.write_arrow(pa.table({"geom": [sh.box(0, 0, 1, 1).wkb]}), root / "unindexed.gpkg",
-                        layer="land", driver="GPKG", geometry_name="geom", geometry_type="Polygon",
+    pyogrio.write_arrow(pa.table({"geom": [sh.MultiPolygon([sh.box(0, 0, 1, 1)]).wkb]}), root / "unindexed.gpkg",
+                        layer="land", driver="GPKG", geometry_name="geom", geometry_type="MultiPolygon",
                         crs="EPSG:4326", layer_options={"SPATIAL_INDEX": "NO"})
-    pyogrio.write_arrow(pa.table({"geom": [sh.box(0, 0, 1, 1).wkb]}), root / "utm.gpkg",
-                        layer="land", driver="GPKG", geometry_name="geom", geometry_type="Polygon",
+    pyogrio.write_arrow(pa.table({"geom": [sh.MultiPolygon([sh.box(0, 0, 1, 1)]).wkb]}), root / "utm.gpkg",
+                        layer="land", driver="GPKG", geometry_name="geom", geometry_type="MultiPolygon",
                         crs="EPSG:32631", layer_options={"SPATIAL_INDEX": "YES"})
-    for name, layer, error in [("world", "absent", "Missing overview layer"),
+    for name in ("utm", "unindexed"):
+        with sqlite3.connect(root/(name + ".gpkg")) as db:
+            db.execute("CREATE TABLE basemap_metadata (id INTEGER PRIMARY KEY, metadata TEXT)")
+            db.execute("INSERT INTO basemap_metadata(metadata) VALUES (?)", (json.dumps(
+                dict(format_version=1, crs="EPSG:4326", layers={"land": {"rows": 1}}, divisions={})),))
+    for name, layer, error in [("legacy", "land_world", "Unsupported basemap format"),
+                               ("world", "absent", "Missing overview layer"),
                                ("utm", "land", "EPSG:3857 or EPSG:4326"),
                                ("unindexed", "land", "spatial index")]:
         bad = f"overview:\n  coastline: {name}.gpkg\n  levels: [{{layer: {layer}, min_scale: 0}}]\n"
@@ -241,6 +361,7 @@ if __name__ == "__main__":
                        check=True, stdout=subprocess.DEVNULL)
         check_package(package)
         check_levels(root)
+        check_divisions(root)
         if args.cell:
             check_server(root, args.server.resolve(), args.cell)
         print("Basemap checks passed")
