@@ -142,10 +142,16 @@
     <h3>Understand what the colours mean</h3>
     <p>The built-in Standard profile starts in metres with two water shades, a requested safety contour of 30 m and a safety depth of 30 m. The values control two different things.</p>
     <ul>
-      <li><b>Safety contour</b> divides depth areas. Each cell uses the requested contour if present, otherwise the next deeper one. For an 8 m request, a cell offering 5 and 10 m highlights 10 m. A neighbouring cell may highlight 8 m. If no line is deep enough, the colours use the request and there is no substitute line.</li>
+      <li><b>Safety contour</b> sets the depth used for water colours by default. For the highlighted line, each cell uses the requested contour or the next deeper one. For an 8 m request, a cell offering 5 and 10 m highlights 10 m. A neighbouring cell may highlight 8 m. If no line is deep enough, the viewer draws no substitute.</li>
       <li><b>Safety depth</b> emphasizes individual soundings at or below the chosen value. For 7 m, a sounding of 7 m is emphasized and one of 8 m is ordinary. Enable soundings to see the effect.</li>
     </ul>
-    <figure><img src="settings.jpg" width="570" height="688" alt="Advanced Depths tab set to metres, safety contour 8 m, safety depth 7 m, and four shades."><figcaption>The legend previews the requested thresholds. Click the chart after applying to see which contour that cell actually used.</figcaption></figure>
+    <p>Find <b>Water coloring</b> under <b>Chart settings → Water depth</b> or <b>Advanced settings → Depths</b>. Choose a mode and select <b>Apply</b>.</p>
+    <ul>
+      <li><b>Consistent</b> uses the requested depth across cells. Areas with the same charted depth range receive the same shade even if the highlighted lines differ. The colour can still change where the charted depths differ.</li>
+      <li><b>Per cell</b> restores the previous behaviour. Colours follow each cell’s selected contour, falling back to the request when no line qualifies. This can create a straight colour change along a chart edge.</li>
+    </ul>
+    <p>The shallow pattern follows the colours. Switching modes leaves contour lines, danger symbols and the selected contour in Object details unchanged.</p>
+    <figure><img src="settings.jpg" width="570" height="720" alt="Advanced Depths tab with consistent water colouring, safety contour 8 m, safety depth 7 m and four shades."><figcaption>The legend previews the colour thresholds. In Per cell mode, click a chart object to check which contour its cell uses.</figcaption></figure>
     <p>To compare four bands, open <b>Advanced settings → Depths</b>. Set Water shades to 4, shallow to 2 m, safety contour to 8 m and deep to 30 m. Keep them in ascending order. Equal cutoffs can merge bands. Intertidal areas retain their own colour. Try the shallow pattern if adjacent shades are hard to distinguish.</p>
     <p>Changing depth units converts values already entered in the viewer. The labels for soundings and contours follow your choice. Heights, ranges and clearances keep their own units. For configuration files and service requests enter thresholds in metres.</p>
   </section>
@@ -624,6 +630,7 @@ ENC_TEXT: "important"</code></pre>
       <tbody>
         <tr><td><code>display</code>, <code>show_groups</code>, <code>hide_groups</code>, <code>show_classes</code>, <code>hide_classes</code></td><td>Start with standard or all. Override groups then individual codes. A value cannot be shown and hidden at once. Base objects, the selected safety contour and qualifying isolated dangers have priority.</td></tr>
         <tr><td><code>depth_units</code>, <code>depth_shades</code></td><td>metres, feet or fathoms. Choose 2 or 4 shades. One foot is 0.3048 m and one fathom is 1.8288 m.</td></tr>
+        <tr><td><code>water_coloring</code></td><td><code>consistent</code> (standard) colours water using the requested safety contour. Use <code>per_cell</code> to follow the selected line in each chart. For WMS and WMTS send <code>ENC_WATER_COLORING=per_cell</code>.</td></tr>
         <tr><td><code>shallow_contour</code>, <code>safety_contour</code>, <code>deep_contour</code>, <code>safety_depth</code></td><td>Finite numbers from 0 to 40,000 m. For four shades the first three must be nondecreasing. The fourth independently controls sounding emphasis.</td></tr>
         <tr><td><code>contour_labels</code>, <code>shallow_pattern</code>, <code>shallow_dangers</code></td><td>Choose none, safety or all for labels. The other two are switches for patterned shading and additional danger symbols.</td></tr>
         <tr><td><code>text</code>, <code>text_groups</code>, <code>national_names</code></td><td>none, important, all or custom. In custom mode specify groups such as names, aids and lights. Enable national_names to prefer NOBJNM.</td></tr>

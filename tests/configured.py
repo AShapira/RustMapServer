@@ -20,6 +20,7 @@ def check_presentation(base, cache):
     assert spec["default_profile"] == "standard"
     assert spec["profiles"]["survey"]["show_groups"] == ["soundings"]
     assert spec["profiles"]["standard"]["safety_contour"] == 30
+    assert spec["profiles"]["standard"]["water_coloring"] == "consistent"
     assert spec["classes"]["BOYLAT"]["group"] == "aids"
     t = dict(tile(-73.5947141, 40.5710035, 16), LAYER="updated")
     w = dict(SERVICE="WMS", REQUEST="GetMap", VERSION="1.1.1", LAYERS="updated",
@@ -37,7 +38,10 @@ def check_presentation(base, cache):
         assert default == fetch(base, service, dict(params, ENC_PROFILE="survey", ENC_SHOW_GROUPS=""))
         assert survey != fetch(base, service, dict(params, ENC_PROFILE="survey", ENC_DEPTH_UNITS="feet"))
         assert survey != fetch(base, service, dict(params, ENC_PROFILE="survey", ENC_SAFETY_DEPTH="2"))
-        for invalid in [{"ENC_WRONG": "1"}, {"ENC_PROFILE": "missing"}, {style: "survey", "ENC_PROFILE": "survey"},
+        assert default == fetch(base, service, dict(params, ENC_WATER_COLORING="consistent"))
+        fetch(base, service, dict(params, ENC_WATER_COLORING="per_cell"))
+        for invalid in [{"ENC_WRONG": "1"}, {"ENC_PROFILE": "missing"}, {"ENC_WATER_COLORING": "unknown"},
+                        {style: "survey", "ENC_PROFILE": "survey"},
                         {"ENC_DEPTH_SHADES": "4", "ENC_SAFETY_CONTOUR": "31"}, {"ENC_HIDE_GROUPS": "unknown"}]:
             fetch(base, service, {**params, **invalid}, status=400)
 
@@ -71,6 +75,7 @@ def check_presentation(base, cache):
              ENC_PROFILE="survey", ENC_SAFETY_CONTOUR=4, ENC_DEPTH_UNITS="feet")
     hit = json.loads(fetch(base, "wmts", q))["features"][0]["properties"]
     assert hit["depth_m"] == 5.6 and hit["safety_contour_m"] >= 4
+    assert json.loads(fetch(base, "wmts", dict(q, ENC_WATER_COLORING="per_cell")))["features"][0]["properties"] == hit
     q["ENC_HIDE_CLASSES"] = "SOUNDG"
     assert all(f["properties"]["class"] != "SOUNDG" for f in json.loads(fetch(base, "wmts", q))["features"])
 

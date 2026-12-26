@@ -22,7 +22,7 @@ function button(parent, text, action, cls) {
   return b;
 }
 const tips = {
-  safety_contour: 'Separates depth zones. The chart uses the next deeper contour when necessary.',
+  safety_contour: 'Each cell highlights the requested line or the next deeper one available.',
   safety_depth: 'Emphasizes individual soundings at or below this depth.',
   shallow_contour: 'Upper end of the shallowest band in four-shade mode.',
   deep_contour: 'Start of the deepest band in four-shade mode.',
@@ -57,6 +57,15 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
     const saved = JSON.parse(localStorage.getItem(key));
     for (const k of Object.keys(overlays)) {
       if (typeof saved?.basemap?.[k]==='boolean') visible[k]=saved.basemap[k];
+    }
+    // Keep existing layer preferences when upgrading from before Water coloring.
+    if (!standalone && saved?.defaults && saved.value && !Object.hasOwn(saved.defaults,'water_coloring')) {
+      const previous = {...defaults};
+      delete previous.water_coloring;
+      if (same(saved.defaults,previous) && same(Object.keys(saved.value),Object.keys(previous))) {
+        saved.defaults = defaults;
+        saved.value = {...defaults,...saved.value};
+      }
     }
     if (!standalone && saved && same(saved.defaults, defaults) && same(Object.keys(saved.value),Object.keys(defaults))
         && !invalid(saved.value) && lists.every(k => saved.value[k].every(id =>
@@ -199,6 +208,9 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
         input.oninput = () => {draft[k] = input.value || null; validate();};
       }
     }
+    if (k==='water_coloring') node(body,'p',draft.water_coloring==='consistent'
+      ? 'Use the requested depth for water colors in every cell.'
+      : 'Use each cell’s highlighted contour. Colors may change at cell edges.','hint');
     if (k==='depth_shades') {node(body,'div').id='depthLegend';legend();}
     if (tips[k] && (advanced || k==='safety_contour')) node(body,'p',tips[k],'hint');
   }
@@ -210,8 +222,10 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
     const bands = draft.depth_shades === 2 ? [0,3] : [0,1,2,3];
     const bar = node(box,'div',undefined,'swatches');
     bands.forEach(i=>{node(bar,'span').style.backgroundColor = colors[i];});
-    const cuts = bands.length === 2 ? [draft.safety_contour] : [draft.shallow_contour,draft.safety_contour,draft.deep_contour];
-    node(box,'small','Shallow  ·  '+cuts.map(z=>z===null?'—':formatDepth(z,draft.depth_units)).join('  /  ')+'  ·  Deep');
+    const depth = z => z===null?'—':formatDepth(z,draft.depth_units);
+    const safety = draft.water_coloring==='per_cell' ? 'Cell contour' : depth(draft.safety_contour);
+    const cuts = bands.length === 2 ? [safety] : [depth(draft.shallow_contour),safety,depth(draft.deep_contour)];
+    node(box,'small','Shallow  ·  '+cuts.join('  /  ')+'  ·  Deep');
   }
   function preset() {
     const custom = lists.some(k=>draft[k].length);
@@ -286,7 +300,7 @@ export function setupPresentation(spec, dictionary, layer, redraw, divisions=fal
       groupToggle(body,'aids','Buoys and beacons');
       groupToggle(body,'lights','Lights');
       node(body,'h3','Water depth');
-      field('depth_units'); field('safety_contour');
+      field('depth_units'); field('safety_contour'); field('water_coloring');
       if (divisions) {
         node(body,'h3','Basemap');
         basemap('');

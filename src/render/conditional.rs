@@ -4,14 +4,20 @@ use super::topology::Subset;
 use super::{codes, number, position_key, Feature, Geometry, Painter, Pixel, Shape};
 use crate::render::geometry::path_from_parts;
 
-use crate::presentation::{Boundaries, ContourLabels, DisplaySettings};
+use crate::presentation::{Boundaries, ContourLabels, DisplaySettings, WaterColoring};
 
 fn depth_color(
     low: Option<f64>,
     high: Option<f64>,
     s: &DisplaySettings,
-    safety: f64,
+    selected_contour: Option<f64>,
 ) -> &'static str {
+    // Only the fill and its shallow pattern can use a common threshold.
+    // Contour lines and danger rules still use the charted contour in each cell.
+    let safety = match s.water_coloring {
+        WaterColoring::Consistent => s.safety_contour,
+        WaterColoring::PerCell => selected_contour.unwrap_or(s.safety_contour),
+    };
     match low {
         None => "NODTA",
         Some(d) if d < 0. && high.is_none_or(|h| h <= 0.) => "DEPIT",
@@ -31,12 +37,11 @@ impl Painter<'_> {
                     return self.line(shape, "DEPCN", 1., "SOLD");
                 }
                 let dredged = f.class == "DRGARE";
-                let safety = self.contour.unwrap_or(self.settings.safety_contour);
                 let color = depth_color(
                     number(f, "DRVAL1"),
                     number(f, "DRVAL2"),
                     self.settings,
-                    safety,
+                    self.contour,
                 );
                 self.fill(shape, color);
                 if self.settings.shallow_pattern && matches!(color, "DEPVS" | "DEPMS") {
@@ -494,24 +499,41 @@ fn light_description(f: &Feature) -> String {
 }
 
 #[test]
-fn depth_bands_use_the_selected_contour_and_keep_drying_areas() {
+fn equal_depth_areas_match_across_cells_unless_per_cell_coloring_is_selected() {
+    // South of Guam the same range straddles cells with different contour lines.
+    let mut s = DisplaySettings::default();
+    let water = |settings: &DisplaySettings, contour| {
+        depth_color(Some(182.8), Some(1828.8), settings, contour)
+    };
+    assert_eq!(water(&s, Some(182.8)), "DEPDW");
+    assert_eq!(water(&s, Some(1828.8)), "DEPDW");
+    s.water_coloring = WaterColoring::PerCell;
+    assert_eq!(water(&s, Some(182.8)), "DEPDW");
+    assert_eq!(water(&s, Some(1828.8)), "DEPVS");
+    assert_eq!(water(&s, None), "DEPDW");
+}
+
+#[test]
+fn depth_bands_use_the_configured_threshold_and_keep_drying_areas() {
     let s = DisplaySettings {
         depth_shades: 4,
         safety_contour: 8.,
         ..Default::default()
     };
-    let color = |z| depth_color(Some(z), None, &s, 10.);
+    let color = |z| depth_color(Some(z), None, &s, Some(10.));
     assert_eq!(color(-1.), "DEPIT");
     assert_eq!(color(1.9), "DEPVS");
     assert_eq!(color(2.), "DEPMS");
-    assert_eq!(color(9.), "DEPMS");
+    assert_eq!(color(7.9), "DEPMS");
+    assert_eq!(color(8.), "DEPMD");
     assert_eq!(color(10.), "DEPMD");
     assert_eq!(color(30.), "DEPDW");
     let s = DisplaySettings {
-        depth_shades: 2,
+        water_coloring: WaterColoring::PerCell,
         ..s
     };
-    assert_eq!(depth_color(Some(9.), None, &s, 10.), "DEPVS");
-    assert_eq!(depth_color(Some(10.), None, &s, 10.), "DEPDW");
-    assert_eq!(depth_color(None, None, &s, 10.), "NODTA");
+    assert_eq!(depth_color(Some(9.), None, &s, Some(10.)), "DEPMS");
+    assert_eq!(depth_color(Some(10.), None, &s, Some(10.)), "DEPMD");
+    assert_eq!(depth_color(Some(9.), None, &s, None), "DEPMD");
+    assert_eq!(depth_color(None, None, &s, Some(10.)), "NODTA");
 }

@@ -20,16 +20,22 @@ def exercise_presentation(page, base):
     page.goto(base + "viewer?layer=updated&mode=wms")
     ready()
     page.click("#chartSettings")
+    assert page.input_value("#enc-water_coloring") == "consistent"
+    page.select_option("#enc-water_coloring", "per_cell")
     assert not page.is_checked("#enc-group-soundings")
     page.click("#enc-group-soundings")
     page.click("#cancelSettings")
     page.click("#chartSettings")
     assert not page.is_checked("#enc-group-soundings")
+    assert page.input_value("#enc-water_coloring") == "consistent"
     page.select_option("#enc-profile", "survey")
     assert page.is_checked("#enc-group-soundings")
+    page.select_option("#enc-water_coloring", "per_cell")
     page.click("#advancedSettings")
+    assert page.input_value("#enc-water_coloring") == "per_cell"
     page.select_option("#enc-depth_shades", "4")
     assert page.locator("#depthLegend .swatches span").count() == 4
+    assert "Cell contour" in page.inner_text("#depthLegend")
     page.fill("#enc-safety_contour", "31")
     assert page.is_disabled("#applySettings") and page.inner_text("#settingsError")
     page.fill("#enc-safety_contour", "8")
@@ -57,6 +63,7 @@ def exercise_presentation(page, base):
     assert enc(render.value) == enc(pick.value)
     assert enc(render.value)["ENC_HIDE_CLASSES"] == ["BOYLAT"]
     assert enc(render.value)["ENC_DEPTH_UNITS"] == ["feet"]
+    assert enc(render.value)["ENC_WATER_COLORING"] == ["per_cell"]
     if page.is_visible("#wmts"):
         with page.expect_request(lambda r: "REQUEST=GetTile" in r.url) as tile:
             page.click("#wmts")
@@ -67,6 +74,7 @@ def exercise_presentation(page, base):
     page.set_viewport_size({"width": 390, "height": 744})
     page.click("#chartSettings")
     assert page.input_value("#enc-depth_units") == "feet"
+    assert page.input_value("#enc-water_coloring") == "per_cell"
     assert page.is_checked("#enc-group-soundings")
     page.click("#advancedSettings")
     for name in ["Depths", "Objects", "Text", "Symbols", "Accuracy", "Dates", "Updates"]:
@@ -77,6 +85,7 @@ def exercise_presentation(page, base):
     assert page.is_hidden("#standardNow") and page.is_hidden("#reviewStatus")
     page.click("#chartSettings")
     assert page.input_value("#enc-depth_units") == "metres"
+    assert page.input_value("#enc-water_coloring") == "consistent"
     page.click("#cancelSettings")
     page.set_viewport_size({"width": 1280, "height": 720})
 

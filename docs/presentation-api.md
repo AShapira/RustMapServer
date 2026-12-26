@@ -84,8 +84,9 @@ These are the built-in `standard` values. A different server default is visible 
 | `show_groups`, `hide_groups` | `[]` | Override object visibility by group ID |
 | `show_classes`, `hide_classes` | `[]` | Override group decisions by class code, for example `BOYLAT` or `SOUNDG` |
 | `depth_units` | `metres` | `metres`, `feet` or `fathoms`. One foot is 0.3048 m and one fathom is 1.8288 m |
-| `safety_contour` | `30` | Requested depth line and water division. Use the next deeper line if needed |
+| `safety_contour` | `30` | Requested water colour cutoff and contour line. Highlight the next deeper line if needed |
 | `safety_depth` | `30` | Emphasize displayed sounding values less than or equal to this threshold |
+| `water_coloring` | `consistent` | Use the requested cutoff in every cell. `per_cell` uses each cell’s selected contour or the request if none qualifies. The shallow pattern follows the colours |
 | `depth_shades` | `2` | `2` or `4`. Four requires shallow ≤ requested safety contour ≤ deep |
 | `shallow_contour` | `2` | First cutoff for four shades |
 | `deep_contour` | `30` | Last cutoff for four shades |
@@ -143,7 +144,7 @@ These paths use the source ID `local`, NOAA cell US5NY1AI and the example `harbo
 /wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetFeatureInfo&LAYER=local&STYLE=standard&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=16&TILECOL=19370&TILEROW=24674&FORMAT=image/png&ENC_SHOW_GROUPS=soundings&ENC_DEPTH_UNITS=feet&ENC_SAFETY_CONTOUR=8&ENC_SAFETY_DEPTH=7&I=125&J=75&INFOFORMAT=application/json&FEATURE_COUNT=10
 ```
 
-Retain all the image parameters when picking. JSON hit properties include `safety_contour_m` for the cell or `null` if unavailable. The known sounding above has `depth_m` of 5.6. All raw attributes keep their original units. Search and OGC API Features continue to read installed public S-57 features independently of presentation settings.
+Retain all the image parameters when picking. JSON hit properties include `safety_contour_m` for the cell or `null` if unavailable. Switching between `ENC_WATER_COLORING=consistent` and `ENC_WATER_COLORING=per_cell` leaves this value, the highlighted lines and danger symbols unchanged. The known sounding above has `depth_m` of 5.6. All raw attributes keep their original units. Search and OGC API Features continue to read installed public S-57 features independently of presentation settings.
 
 ## Image response and caching
 

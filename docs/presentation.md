@@ -27,13 +27,17 @@ Solid lines show land borders. Blue dashes show shared maritime borders and, fro
 
 The built-in Standard profile uses metres, two water shades and a requested safety contour of 30 m. That value is a display default. It gives no assurance about a vessel's clearance.
 
-The server looks for the requested depth line in **each chart cell**. If you enter 8 m and the available lines are 5 m and 10 m, the chart highlights 10 m. Another cell may have an 8 m line. If no line is deep enough, the colours still use the requested value and the viewer draws no substitute line.
+By default **Water coloring → Consistent** uses the requested safety contour for all cells. Two areas with the same charted depth range get the same shade. Areas with different depth ranges can still differ in colour.
+
+The server looks for the requested depth line in **each chart cell**. If you enter 8 m and the available lines are 5 m and 10 m, the chart highlights 10 m. Another cell may have an 8 m line. Both cells still use 8 m for colours in Consistent mode.
+
+To restore the earlier behaviour, open **Chart settings → Water depth**, set **Water coloring** to **Per cell** and choose **Apply**. This uses each cell’s highlighted contour for colours, which can create a visible change along a chart edge. When no line is deep enough, both modes use the request for colours and draw no substitute line. Switching modes leaves contour lines, danger symbols and object details unchanged.
 
 **Safety depth** controls emphasis on individual soundings. With a safety depth of 7 m, a sounding of 7 m is emphasized and one of 8 m is not. Changing this field leaves the contour selection intact. Turn on soundings to see the effect.
 
 ![Advanced Depths settings with a four-colour legend and separate safety contour and safety depth values](images/chart-depths.png)
 
-In **Advanced settings → Depths**, set **Water shades** to **4** to edit the shallow and deep cutoffs. For example, shallow 2 m, safety contour 8 m and deep 20 m produce up to four bands. The legend previews the requested values in the current palette. Actual bands depend on the selected contour and the depth areas encoded in each cell. Equal cutoffs can merge bands. Intertidal areas have their own colour. The optional pattern helps distinguish water shallower than the safety contour.
+In **Advanced settings → Depths**, set **Water shades** to **4** to edit the shallow and deep cutoffs. For example, shallow 2 m, safety contour 8 m and deep 20 m produce up to four bands. The legend previews the cutoffs in the current palette. In Per cell mode, **Cell contour** marks the variable cutoff. Equal cutoffs can merge bands. Intertidal areas have their own colour. The optional shallow pattern follows the water colours.
 
 Soundings and contour labels use the selected depth units. Height, vertical clearance, range and scale retain their own units. Click an object to see its chart, update and selected contour. The expandable **S-57 attributes** list keeps the original values.
 

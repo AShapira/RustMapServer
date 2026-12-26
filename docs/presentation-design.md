@@ -91,7 +91,7 @@ All thresholds, geometry and raw attributes stay in metres. The optional units c
 
 For each active cell, consider linear `DEPCNT.VALDCO` and `DEPARE.DRVAL1` values. Select the minimum available value greater than or equal to the request. The selection spans the whole cell, so panning inside a cell does not change the chosen value. Ignore scale suppression for the selected line. Never synthesize an interpolated contour. When no qualifying line exists, retain a missing flag and use the requested depth for area classification and danger context.
 
-Let **L** be the area's lower bound and **S** the effective safety threshold. The first matching condition wins.
+For depth and dredged area fills, let **L** be the area's lower bound and **S** the colour cutoff. With `water_coloring: consistent` (the default), **S** is the requested safety contour across all cells. With `per_cell`, **S** is the selected contour in that cell or the request if none qualifies. The first matching condition wins.
 
 | Condition | Colour token |
 | --- | --- |
@@ -102,11 +102,11 @@ Let **L** be the area's lower bound and **S** the effective safety threshold. Th
 | Four shades and L below the deep cutoff | `DEPMD` |
 | Remaining water | `DEPDW` |
 
-The optional shallow pattern applies to `DEPVS` and `DEPMS`. Dredged areas retain their own treatment. A next-deeper selection can exceed the requested deep cutoff and eliminate a band. The editor previews the requested values. The image response header reports the actual range. Each image returns a bounded summary over cells processed, excluding overlay-only cells. A fine-scale cell may subsequently cover a coarser one. Inspect a feature for its individual cell's value.
+The optional shallow pattern applies to `DEPVS` and `DEPMS`. Dredged areas retain their own treatment. In Per cell mode a next-deeper selection can exceed the requested deep cutoff and eliminate a band. The legend marks the variable cutoff as **Cell contour**. In either mode the image response header reports the range of selected contour lines over cells processed, excluding overlay-only cells. A fine-scale cell may subsequently cover a coarser one. Inspect a feature for its individual cell's value.
 
 ### Dangers and accuracy
 
-For `WRECKS`, `OBSTRN` and `UWTROC` the implementation considers water-level codes, known or missing least depth and surrounding depth. Qualifying objects with depth at or shallower than S, or unknown depth, are emphasized when the containing active water area starts at or deeper than S. The optional shallow-water setting also considers non-drying shallower areas. Lines and polygons use sampled vertices, with the outer ring for polygons. The method can miss a crossing between vertices or context beyond a cell boundary. It does not implement every Presentation Library danger case.
+Danger checks always use the selected cell contour, falling back to the request. For `WRECKS`, `OBSTRN` and `UWTROC` the implementation considers water-level codes, known or missing least depth and surrounding depth. Qualifying objects with depth at or shallower than this threshold, or unknown depth, are emphasized when the containing active water area starts at or deeper than the threshold. The optional shallow-water setting also considers non-drying shallower areas. Lines and polygons use sampled vertices, with the outer ring for polygons. The method can miss a crossing between vertices or context beyond a cell boundary. It does not implement every Presentation Library danger case.
 
 Survey quality patterns use `M_QUAL.CATZOC`. Positional quality uses available point and edge quality. Cell coverage outlines and scale-boundary symbols follow chart limits. The overscale pattern uses the chart's compilation scale. Full sector lines use nominal nautical-mile range and the map scale, clipped before dash generation. Source-cell coverage, nominal range availability and local projection constrain the result.
 

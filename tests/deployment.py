@@ -48,9 +48,12 @@ def check():
         assert "charts-metrics" not in single
     for path in ["deploy/image/config.yaml", "deploy/compose/config/config.yaml"]:
         assert yaml.safe_load(Path(path).read_text())["server"]["features"] is True
-    harbor = render([], "config.presentation.profiles.harbor.depth_shades=4")
+    harbor = render([], "config.presentation.profiles.harbor.depth_shades=4",
+                    "config.presentation.profiles.harbor.water_coloring=per_cell")
     assert harbor["config"]["presentation"]["profiles"]["harbor"]["depth_shades"] == 4
+    assert harbor["config"]["presentation"]["profiles"]["harbor"]["water_coloring"] == "per_cell"
     render([], "config.presentation.profiles.harbor.depth_shades=3", reject="depth_shades")
+    render([], "config.presentation.profiles.harbor.water_coloring=bad", reject="water_coloring")
     world = render([], "config.sources.local=null", "config.overview.coastline=world.gpkg",
                    "config.overview.standalone.id=earth", "config.overview.standalone.title=Land and sea")
     assert not world["config"]["sources"]

@@ -20,6 +20,7 @@ choices!(Points: Simplified, Paper);
 choices!(Boundaries: Plain, Symbolized);
 choices!(Text: None, Important, All, Custom);
 choices!(ContourLabels: None, Safety, All);
+choices!(WaterColoring: Consistent, PerCell);
 
 impl Units {
     pub fn convert(self, metres: f64) -> f64 {
@@ -87,10 +88,11 @@ settings! {
     depth_units:Units=Units::Metres,"Depths","Depth units",Units::values();
     safety_contour:f64=30.,"Depths","Safety contour","depth";
     safety_depth:f64=30.,"Depths","Safety depth","depth";
+    water_coloring:WaterColoring=WaterColoring::Consistent,"Depths","Water coloring",WaterColoring::values();
     depth_shades:u8=2,"Depths","Water shades",[2,4];
     shallow_contour:f64=2.,"Depths","Shallow contour","depth";
     deep_contour:f64=30.,"Depths","Deep contour","depth";
-    shallow_pattern:bool=false,"Depths","Pattern below safety contour","boolean";
+    shallow_pattern:bool=false,"Depths","Pattern on shallow water","boolean";
     contour_labels:ContourLabels=ContourLabels::None,"Depths","Contour labels",ContourLabels::values();
     shallow_dangers:bool=false,"Depths","Isolated dangers in shallow water","boolean";
     show_groups:Codes=Codes::new(),"Objects","Show groups","list";

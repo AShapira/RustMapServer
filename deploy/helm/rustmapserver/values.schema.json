@@ -9,6 +9,7 @@
         "depth_units": {"enum": ["metres", "feet", "fathoms"]},
         "safety_contour": {"type": "number", "minimum": 0, "maximum": 40000},
         "safety_depth": {"type": "number", "minimum": 0, "maximum": 40000},
+        "water_coloring": {"enum": ["consistent", "per_cell"]},
         "depth_shades": {"enum": [2, 4]},
         "shallow_contour": {"type": "number", "minimum": 0, "maximum": 40000},
         "deep_contour": {"type": "number", "minimum": 0, "maximum": 40000},
