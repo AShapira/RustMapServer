@@ -44,7 +44,7 @@ When packaging this chart for air-gapped use, supply the operations guide and [G
 
 ## Install or upgrade a single replica
 
-Use the target cluster's Rancher kubeconfig. From this directory the following commands validate and apply the release to an existing namespace. You can replace `.` with the packaged `rustmapserver-0.7.0.tgz` path.
+Use the target cluster's Rancher kubeconfig. From this directory the following commands validate and apply the release to an existing namespace. You can replace `.` with the packaged `rustmapserver-0.7.1.tgz` path.
 
 ```sh
 helm lint . -f values-rancher.yaml

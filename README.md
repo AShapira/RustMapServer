@@ -6,7 +6,7 @@ RustMapServer lets GIS teams view, search and inspect S-57 electronic navigation
 
 ## Offline manual
 
-The 0.7.0 image includes the [illustrated manual](viewer/manual/index.html).
+The 0.7.1 image includes the [illustrated manual](viewer/manual/index.html).
 Choose **Manual** in the layer directory or viewer, or visit [the local manual](http://127.0.0.1:8080/manual/).
 It covers chart review, the Overture basemap, deployment and JavaScript clients for WMS, WMTS and OGC API Features.
 Choose **Save offline** for a single HTML file with embedded illustrations, or **Print / PDF** for paper.
@@ -21,10 +21,12 @@ Use Podman on Linux amd64. Extract your S-57 charts into `./charts`, keeping eac
 podman volume create --ignore --uid 65532 --gid 65532 rustmap-cache
 podman run --rm --read-only -p 127.0.0.1:8080:8080 \
   -v "$PWD/charts:/charts:ro" -v rustmap-cache:/cache \
-  ghcr.io/ashapira/rustmapserver:0.7.0
+  ghcr.io/ashapira/rustmapserver:0.7.1
 ```
 
 Open [the layer directory](http://127.0.0.1:8080/) and select **Open viewer** for **Local charts**. Click the map to inspect an object. Use **Chart settings** to show soundings, change depth units or adjust the display. Press Ctrl+C in the terminal to stop the server.
+
+**Upgrading from 0.7.0?** Water colors now use the requested safety contour across all cells. To restore the previous shading, choose **Chart settings → Water depth → Water coloring → Per cell** or set `ENC_WATER_COLORING=per_cell` in WMS or WMTS. The [viewer guide](docs/presentation.md) explains how the colors and contour lines work.
 
 **Before sharing the service**, review [data access](docs/deployment.md#feature-access). Object search and S-57 vector downloads are enabled by default. Set `features: false` under `server` in YAML to disable both.
 

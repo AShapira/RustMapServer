@@ -1,9 +1,9 @@
 # Source for RustMapServer releases
 
-Use the [0.7.0 source tag](https://github.com/AShapira/RustMapServer/tree/0.7.0) to build the code used for the published image. The Git tree contains `Cargo.lock`. Fetch the locked crates on a connected machine before building offline.
+Use the [0.7.1 source tag](https://github.com/AShapira/RustMapServer/tree/0.7.1) to build the code used for the published image. The Git tree contains `Cargo.lock`. Fetch the locked crates on a connected machine before building offline.
 
 ```sh
-git clone --branch 0.7.0 --depth 1 https://github.com/AShapira/RustMapServer.git
+git clone --branch 0.7.1 --depth 1 https://github.com/AShapira/RustMapServer.git
 cd RustMapServer
 cargo fetch --locked
 ```
@@ -31,8 +31,8 @@ The build verifies the SHA-256 hashes in [native.sh](../deploy/image/native.sh),
 
 ```sh
 mkdir -p target/audit
-podman build -f Containerfile -t localhost/rustmapserver:0.7.0 .
-podman save -o target/audit/release.tar localhost/rustmapserver:0.7.0
+podman build -f Containerfile -t localhost/rustmapserver:0.7.1 .
+podman save -o target/audit/release.tar localhost/rustmapserver:0.7.1
 sh tools/scan-tools.sh target/audit/bin
 export PATH="$PWD/target/audit/bin:$PATH"
 grype db update
@@ -44,7 +44,7 @@ The check inspects every layer, verifies Alpine and Rust package detection and a
 
 ### Temporary SQLite build
 
-Version 0.7.0 replaces the runtime `sqlite-libs` package from 0.6.0 while waiting for Alpine fixes for [CVE-2026-154739](https://www.vulncheck.com/advisories/sqlite-through-3.55.0-heap-buffer-overflow-via-fts5-near-query) and [CVE-2026-154740](https://www.vulncheck.com/advisories/sqlite-through-3.55.0-heap-buffer-overflow-via-fts5-fts5mergeprefixlists). Both require FTS5. The server searches chart names in Rust. GeoPackage reads need SQLite's R-tree spatial indexes. Separately, the [basemap format](basemap.md#build-the-file) changed in 0.7.0. Rebuild files produced by 0.6.0 before upgrading.
+Since 0.7.0 the image replaces the runtime `sqlite-libs` package from 0.6.0 while waiting for Alpine fixes for [CVE-2026-154739](https://www.vulncheck.com/advisories/sqlite-through-3.55.0-heap-buffer-overflow-via-fts5-near-query) and [CVE-2026-154740](https://www.vulncheck.com/advisories/sqlite-through-3.55.0-heap-buffer-overflow-via-fts5-fts5mergeprefixlists). Both require FTS5. The server searches chart names in Rust. GeoPackage reads need SQLite's R-tree spatial indexes. Separately, the [basemap format](basemap.md#build-the-file) changed in 0.7.0. Rebuild files produced by 0.6.0 before upgrading.
 
 [sqlite.sh](../deploy/image/sqlite.sh) verifies the [SQLite 3.55.0 source archive](https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz) and compiles a shared library with R-tree and column metadata. It omits the [optional FTS5 module](https://sqlite.org/compile.html#enable_fts5). The build checks the loaded library, creates an R-tree and requires SQLite to reject FTS5 table creation. The archive check verifies the library's checksum and the link used by GDAL and PROJ. This change applies only to the service image. The build tools, native server installations and Python basemap utility retain their own SQLite installations.
 
