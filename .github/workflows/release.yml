@@ -19,7 +19,11 @@ jobs:
       - name: Check the release version
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/0.7.0.standard-alpine ]]; then
+            test "$version" = 0.7.0
+            head=$(git ls-remote --exit-code https://github.com/AShapira/RustMapServer.git refs/heads/release/0.7.0.standard-alpine)
+            test "${head%%[[:space:]]*}" = "$GITHUB_SHA"
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF_NAME" == "$version" ]]
           fi
           grep -Fx "version: $version" deploy/helm/rustmapserver/Chart.yaml
@@ -55,6 +59,8 @@ jobs:
 
   image:
     needs: check
+    outputs:
+      archive: ${{ steps.scan.outputs.archive }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -64,18 +70,33 @@ jobs:
       - name: Build and inspect the Linux amd64 image
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
-          image="ghcr.io/ashapira/rustmapserver:$version"
-          docker build --provenance=false -f Containerfile --build-arg VERSION="$version" \
+          tag="$version"
+          if [[ "$GITHUB_REF" == refs/tags/0.7.0.standard-alpine ]]; then
+            tag="$GITHUB_REF_NAME"
+          fi
+          image="ghcr.io/ashapira/rustmapserver:$tag"
+          docker build --provenance=false -f Containerfile --build-arg VERSION="$tag" \
             --build-arg REVISION="$GITHUB_SHA" -t "$image" .
           test "$(docker run --rm --read-only --network none "$image" --version)" = "enc-server $version"
+          image_id=$(docker image inspect "$image" --format '{{.Id}}')
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
           docker save "$image" -o "$RUNNER_TEMP/release.tar"
       - name: Scan all packages and native libraries
+        id: scan
         run: |
           sh tools/scan-tools.sh "$RUNNER_TEMP/bin"
           export PATH="$RUNNER_TEMP/bin:$PATH"
           grype db update
           grype db status
-          python3 tests/scan_image.py "$RUNNER_TEMP/release.tar" "$RUNNER_TEMP/reports"
+          export GRYPE_DB_AUTO_UPDATE=false
+          status=0
+          python3 tests/scan_image.py "$RUNNER_TEMP/release.tar" "$RUNNER_TEMP/reports" || status=$?
+          if [[ "$GITHUB_REF" == refs/tags/0.7.0.standard-alpine ]]; then
+            python3 tests/standard_alpine.py "$RUNNER_TEMP/reports" "$IMAGE_ID" "$status"
+          elif [[ "$status" != 0 ]]; then
+            exit "$status"
+          fi
+          echo "archive=$(sha256sum "$RUNNER_TEMP/release.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
@@ -93,6 +114,7 @@ jobs:
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'AShapira/RustMapServer'
     needs: image
+    concurrency: publish-${{ github.ref }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -106,6 +128,14 @@ jobs:
           IMAGE: ghcr.io/ashapira/rustmapserver
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -o pipefail
+          echo "${{ needs.image.outputs.archive }}  release.tar" | sha256sum -c -
+          if [[ "$GITHUB_REF" == refs/tags/0.7.0.standard-alpine ]]; then
+            # Never overwrite an already published variant, even on a workflow rerun.
+            token=$(curl -fsSL 'https://ghcr.io/token?service=ghcr.io&scope=repository:ashapira/rustmapserver:pull' | jq -er .token)
+            curl -fsSL -H "Authorization: Bearer $token" https://ghcr.io/v2/ashapira/rustmapserver/tags/list |
+              jq -e --arg tag "$GITHUB_REF_NAME" '.tags | type == "array" and index($tag) == null'
+          fi
           docker load -i release.tar
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT

@@ -1,5 +1,4 @@
-"""Check the scope of the temporary FTS5 OpenVEX assessment."""
-from copy import deepcopy
+"""The normal gate stays strict. The published variant has one narrow exception."""
 import json
 from pathlib import Path
 import subprocess
@@ -7,70 +6,77 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from image import SQLITE_LIB
-from scan_image import openvex, scan, sqlite_purl, verify_vex
+from scan_image import scan
+from standard_alpine import review, TAG
 
-DIGEST = "a" * 64
+REVISION = "a" * 40
+IMAGE = "sha256:" + "b" * 64
+REF = f"refs/tags/{TAG}"
+META = {"imageID": IMAGE, "os": "linux", "architecture": "amd64",
+        "labels": {"org.opencontainers.image.version": TAG,
+                   "org.opencontainers.image.revision": REVISION}}
+APK = {"id": "sqlite-test", "name": "sqlite-libs", "type": "apk", "version": "3.54.1-r1",
+       "purl": "pkg:apk/alpine/sqlite-libs@3.54.1-r1?arch=x86_64&upstream=sqlite"}
 
 
-def finding():
-    return {
-        "vulnerability": {"id": "CVE-2026-154739", "severity": "High"},
-        "artifact": {"id": "sqlite-test", "type": "binary", "name": "sqlite",
-                     "version": "3.55.0", "purl": sqlite_purl(DIGEST),
-                     "locations": [{"path": "/" + SQLITE_LIB}]},
-    }
+def finding(cve="CVE-2026-154739", severity="High", **changes):
+    return {"vulnerability": {"id": cve, "severity": severity}, "artifact": {**APK, **changes}}
 
 
 class ImageScan(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("builtins.print"))
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        sbom = {"source": {"metadata": META}, "artifacts": [APK]}
+        (self.root / "image.syft.json").write_text(json.dumps(sbom))
+        self.report = {"source": {"target": META}, "matches": [
+            finding(), finding("CVE-2026-154740"), finding("other", "Medium")]}
+        for name in ("image", "sbom"):
+            (self.root / f"{name}.grype.json").write_text(json.dumps(self.report))
 
-    def test_only_five_statements_for_tested_library(self):
-        statements = openvex(DIGEST, "test")["statements"]
-        self.assertEqual(len(statements), 5)
-        self.assertEqual({s["vulnerability"]["name"] for s in statements}, {
-            "CVE-2026-152923", "CVE-2026-154739", "CVE-2026-154740",
-            "CVE-2026-154741", "CVE-2026-154742"})
-        for statement in statements:
-            self.assertEqual(statement["status"], "not_affected")
-            self.assertEqual(statement["justification"], "vulnerable_code_not_present")
-            product, = statement["products"]
-            self.assertEqual(product["@id"], "pkg:generic/sqlite@3.55.0?checksum=sha256:" + DIGEST)
-            self.assertEqual(product["hashes"], {"sha-256": DIGEST})
+    def test_exact_prerelease(self):
+        self.assertEqual(review(self.root, REF, REVISION, IMAGE, 2),
+                         {"CVE-2026-154739", "CVE-2026-154740"})
+        for args in (("refs/tags/0.7.0", REVISION, IMAGE, 2), (REF, "c" * 40, IMAGE, 2),
+                     (REF, REVISION, "sha256:" + "d" * 64, 2), (REF, REVISION, IMAGE, 1)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                review(self.root, *args)
 
-    def test_suppression_scope(self):
-        def check(match):
-            ignored = dict(match, appliedIgnoreRules=[{"namespace": "vex", "vex-status": "not_affected"}])
-            verify_vex({"matches": [match]}, {"matches": [], "ignoredMatches": [ignored]}, DIGEST)
+    def test_clean_scans_need_no_exception(self):
+        for name in ("image", "sbom"):
+            path = self.root / f"{name}.grype.json"
+            path.write_text(json.dumps({**self.report, "matches": []}))
+        self.assertEqual(review(self.root, REF, REVISION, IMAGE, 0), set())
+        with self.assertRaises(ValueError):
+            review(self.root, REF, REVISION, IMAGE, 2)
 
-        check(finding())
-        for section, key, value in [
-                ("vulnerability", "id", "CVE-2026-999999"),
-                ("artifact", "purl", sqlite_purl("b" * 64)),
-                ("artifact", "name", "sqlite-libs"),
-                ("artifact", "type", "apk"),
-                ("artifact", "version", "3.55.1"),
-                ("artifact", "locations", [{"path": "/another/library"}])]:
-            with self.subTest(key=key), self.assertRaises(ValueError):
-                match = finding()
-                match[section][key] = value
-                check(match)
+    def test_either_report_can_block(self):
+        for name in ("image", "sbom"):
+            path = self.root / f"{name}.grype.json"
+            original = path.read_bytes()
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                review(self.root, REF, REVISION, IMAGE, 2)
+            for change in ({"ignoredMatches": [finding()]}, {"matches": None},
+                           {"source": {"target": {**META, "imageID": "wrong"}}},
+                           *({"matches": [m]} for m in (
+                               finding("other"), finding(severity="Critical"), finding(type="binary"),
+                               finding(name="other"), finding(version="other"), finding(purl="other")))):
+                path.write_text(json.dumps({**self.report, **change}))
+                with self.subTest(name=name, change=change), self.assertRaises(ValueError):
+                    review(self.root, REF, REVISION, IMAGE, 2)
+            path.write_bytes(original)
 
-    def test_lost_or_downgraded_match_fails(self):
-        raw = {"matches": [finding()]}
-        changed = deepcopy(raw)
-        changed["matches"][0]["vulnerability"]["severity"] = "Low"
-        for report in ({"matches": []}, changed):
-            with self.assertRaises(ValueError):
-                verify_vex(raw, report, DIGEST)
+    def test_scanner_error_is_fatal(self):
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1)):
+            with self.assertRaises(subprocess.CalledProcessError):
+                scan("sbom:test", self.root / "report.json")
 
     def test_remaining_high_or_critical_always_blocks(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "report.json"
             for severity in ("Medium", "High", "Critical", "Low"):
-                other = finding()
-                other["vulnerability"] = {"id": "CVE-2026-999999", "severity": severity}
+                other = finding(severity=severity)
                 original = json.dumps({"matches": [other]})
 
                 def grype(cmd, stdout):

@@ -1,6 +1,6 @@
 # Running RustMapServer in an air-gapped network
 
-Use the same version of the image and deployment files for your onshore GIS. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.7.0` or [build the matching image](source.md#build-and-audit-the-image). Mirror it in your internal registry along with NGINX if you use Compose. The viewer, chart symbols, fonts and GDAL data are bundled. The site supplies the S-57 charts. No external map services or package downloads are needed at runtime.
+Use the same version of the image and deployment files for your onshore GIS. On a connected host, pull `ghcr.io/ashapira/rustmapserver:0.7.0.standard-alpine` or [build the matching image](source.md#build-and-audit-the-image). Mirror it in your internal registry along with NGINX if you use Compose. The viewer, chart symbols, fonts and GDAL data are bundled. The site supplies the S-57 charts. No external map services or package downloads are needed at runtime.
 
 Choose [Podman Desktop with NGINX](../deploy/compose/README.md) or [Rancher with Helm](../deploy/helm/rustmapserver/README.md). Both use the same YAML under `config.yaml` or Helm's `config` key. The container runs as 65532:65532 and starts `enc-server --config /config/config.yaml`. For single-layer use without YAML, see the [command-line guide](command-line.md).
 

@@ -256,24 +256,25 @@ S3_SSL_ENABLED=true</code></pre>
     <h2>Install a server offline</h2>
     <p>For a first installation use the image’s default YAML configuration and one extracted chart delivery. The image includes the executable, chart symbols, fonts, GDAL support files, viewer and manual. Supply your own charts, optional world file and private cache. No public map, font or package service is contacted at runtime.</p>
     <h3>Bring the image to the workstation</h3>
-    <p>For security review, keep the original scan reports with the image, software inventory and OpenVEX document. The release build tests the included SQLite library for spatial indexing and confirms that FTS5 is absent. Its VEX statements cover five FTS5 advisories for that specific library checksum. They do not apply to other SQLite installations on the host or basemap preparation machine.</p>
-    <p>The following commands assume Linux amd64, a shell and Podman. The example tag <code>localhost/rustmapserver:0.7.0</code> stands for your tested build. Replace it consistently with the tag in your archive. Use the matching deployment files. If your site mirrors images internally, use its approved image reference.</p>
+    <p class="note caution"><b>Standard Alpine prerelease.</b> Use this variant for isolated evaluation with trusted data. It includes Alpine’s SQLite with FTS5 enabled. The one-time publication exception covers CVE-2026-154739 and CVE-2026-154740 only when rated High on Alpine’s sqlite-libs package. Keep both original scan reports and the software inventory with the image. The stable 0.7.0 image omits FTS5 and its OpenVEX assessment does not apply here.</p>
+    <p>The application reports <code>0.7.0</code> for both images. Check the image tag and digest to identify the variant.</p>
+    <p>The following commands assume Linux amd64, a shell and Podman. The example tag <code>localhost/rustmapserver:0.7.0.standard-alpine</code> stands for your tested build. Replace it consistently with the tag in your archive. Use the matching deployment files. If your site mirrors images internally, use its approved image reference.</p>
     <ol>
-      <li>On the preparation host, run <code>podman pull ghcr.io/ashapira/rustmapserver:0.7.0</code> followed by <code>podman tag ghcr.io/ashapira/rustmapserver:0.7.0 localhost/rustmapserver:0.7.0</code>, or build from the matching source using <code>podman build -f Containerfile -t localhost/rustmapserver:0.7.0 .</code>. A fresh source build needs access to its build dependencies.</li>
+      <li>On the preparation host, run <code>podman pull ghcr.io/ashapira/rustmapserver:0.7.0.standard-alpine</code> followed by <code>podman tag ghcr.io/ashapira/rustmapserver:0.7.0.standard-alpine localhost/rustmapserver:0.7.0.standard-alpine</code>, or build from the matching source using <code>podman build -f Containerfile -t localhost/rustmapserver:0.7.0.standard-alpine .</code>. A fresh source build needs access to its build dependencies.</li>
       <li>Export the image, record its checksum and transfer the archive and verified checksum to the site. Keep the image identity and delivery record together.</li>
     </ol>
-    <pre><code>podman save -o rustmapserver.tar localhost/rustmapserver:0.7.0
+    <pre><code>podman save -o rustmapserver.tar localhost/rustmapserver:0.7.0.standard-alpine
 sha256sum rustmapserver.tar &gt; rustmapserver.tar.sha256</code></pre>
     <p>On the isolated host, stop if the checksum fails. Otherwise load the archive and inspect the reported name.</p>
     <pre><code>sha256sum -c rustmapserver.tar.sha256 &amp;&amp; podman load -i rustmapserver.tar
-podman image inspect localhost/rustmapserver:0.7.0 --format '{{.Id}}'</code></pre>
+podman image inspect localhost/rustmapserver:0.7.0.standard-alpine --format '{{.Id}}'</code></pre>
     <h3>Start a local instance</h3>
     <p>Put one extracted S-57 delivery in <code>./charts</code>. Keep each eight-character <code>.000</code> base cell with its numbered updates. Make the directory tree readable and traversable by the container’s UID and GID 65532. The commands below create a private volume and bind the service to this machine’s loopback interface.</p>
     <pre><code>podman volume create --ignore --uid 65532 --gid 65532 rustmap-cache
 podman run -d --name rustmap --pull=never --read-only \
   -p 127.0.0.1:8080:8080 \
   -v "$PWD/charts:/charts:ro" -v rustmap-cache:/cache \
-  localhost/rustmapserver:0.7.0
+  localhost/rustmapserver:0.7.0.standard-alpine
 podman logs rustmap
 curl -fsS http://127.0.0.1:8080/readyz</code></pre>
     <p>The first scan can take time. Wait for readiness, then open <code>http://127.0.0.1:8080/</code>. The default <b>Local charts</b> layer has ID <code>local</code>. Verify its cell count, choose a known cell and compare WMS and WMTS. Stop and start this same container with <code>podman stop rustmap</code> and <code>podman start rustmap</code>. A new mount or image requires recreating the container.</p>

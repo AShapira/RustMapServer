@@ -1,8 +1,12 @@
 # Air-gapped deployment verification
 
+## 0.7.0.standard-alpine prerelease
+
+Review the [variant security exception](source.md#standard-alpine-prerelease) and the two unfiltered reports from the [prerelease](https://github.com/AShapira/RustMapServer/releases/tag/0.7.0.standard-alpine). The historical results below refer to different images.
+
 ## 0.7.0 release candidate
 
-The local Linux amd64 build passed the 12-layer archive check. Syft 1.58.0 and the native library inventory identified 191 components. Grype 0.124.0 with the 26 December 2026 database reported no matches in the direct image scan. The original SBOM scan reported two High and three Medium SQLite findings. The [OpenVEX assessment](source.md#temporary-sqlite-build) covered exactly those five FTS5 advisories for the verified library. No findings remained. Keep both original reports alongside the SBOM, OpenVEX document and assessed result from the [release](https://github.com/AShapira/RustMapServer/releases/tag/0.7.0).
+The local Linux amd64 build passed the 12-layer archive check. Syft 1.58.0 and the native library inventory identified 191 components. Grype 0.124.0 with the 26 December 2026 database reported no matches in the direct image scan. The original SBOM scan reported two High and three Medium SQLite findings. The [OpenVEX assessment](https://github.com/AShapira/RustMapServer/blob/0.7.0/docs/source.md#temporary-sqlite-build) covered exactly those five FTS5 advisories for the verified library. No findings remained. Keep both original reports alongside the SBOM, OpenVEX document and assessed result from the [release](https://github.com/AShapira/RustMapServer/releases/tag/0.7.0).
 
 All 66 Rust tests passed with external fixtures. The service checks covered object search, the offline manual examples, the standalone world basemap, chart and basemap configurations, and cache reuse after a restart. Three WMS maps and six WMTS tiles matched the previous SQLite build byte for byte. The packaged Helm chart passed schema and monitoring checks, including 40 rules.
 
